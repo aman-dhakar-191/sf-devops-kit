@@ -25,6 +25,29 @@ default_delta_from() {
   esac
 }
 
+# Sets DELTA_FROM and DELTA_TO (full SHAs) from delta-from and delta-to.
+resolve_range() {
+  local from="${KIT_DELTA_FROM:-}" to="${KIT_DELTA_TO:-HEAD}"
+  [[ -z "$from" || "$from" == "auto" ]] && from="$(default_delta_from)"
+  if [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" == "true" ]]; then
+    warn "This is a shallow clone. Use actions/checkout with fetch-depth: 0 so the delta can see the base commit."
+  fi
+  git rev-parse --verify --quiet "$from^{commit}" >/dev/null ||
+    die "Cannot find commit '$from' for the delta. Check out with fetch-depth: 0, or set delta-from."
+  git rev-parse --verify --quiet "$to^{commit}" >/dev/null || die "Cannot find commit '$to' for the delta."
+  DELTA_FROM="$(git rev-parse "$from^{commit}")"
+  DELTA_TO="$(git rev-parse "$to^{commit}")"
+}
+
+# Files changed between DELTA_FROM and DELTA_TO inside the source folders, relative to the
+# current folder, one per line. Deleted files are left out.
+changed_files() {
+  local dirs=()
+  mapfile -t dirs < <(kit_node source-dirs)
+  [[ ${#dirs[@]} -gt 0 ]] || die "No source folders found. Add packageDirectories to sfdx-project.json or set source-dir."
+  git -c core.quotepath=off diff --relative --name-only --no-renames --diff-filter=d "$DELTA_FROM" "$DELTA_TO" -- "${dirs[@]}"
+}
+
 # Sets PACKAGE_XML, DESTRUCTIVE_XML, PACKAGE_COUNT, DESTRUCTIVE_COUNT, DELTA_FROM, DELTA_TO.
 compute_delta() {
   local work="$1"
@@ -38,16 +61,7 @@ compute_delta() {
   [[ ${#dirs[@]} -gt 0 ]] || die "No source folders found. Add packageDirectories to sfdx-project.json or set source-dir."
 
   if is_true "${KIT_DELTA:-true}"; then
-    local from="${KIT_DELTA_FROM:-}" to="${KIT_DELTA_TO:-HEAD}"
-    [[ -z "$from" || "$from" == "auto" ]] && from="$(default_delta_from)"
-    if [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" == "true" ]]; then
-      warn "This is a shallow clone. Use actions/checkout with fetch-depth: 0 so the delta can see the base commit."
-    fi
-    git rev-parse --verify --quiet "$from^{commit}" >/dev/null ||
-      die "Cannot find commit '$from' for the delta. Check out with fetch-depth: 0, or set delta-from."
-    git rev-parse --verify --quiet "$to^{commit}" >/dev/null || die "Cannot find commit '$to' for the delta."
-    DELTA_FROM="$(git rev-parse "$from^{commit}")"
-    DELTA_TO="$(git rev-parse "$to^{commit}")"
+    resolve_range
 
     group "Delta from ${DELTA_FROM:0:7} to ${DELTA_TO:0:7} (sfdx-git-delta)"
     # sfdx-git-delta works from the git root, so paths are made relative to it.
@@ -91,6 +105,15 @@ compute_delta() {
     DESTRUCTIVE_COUNT=0
   fi
   set_output has-changes "$([[ $((PACKAGE_COUNT + DESTRUCTIVE_COUNT)) -gt 0 ]] && echo true || echo false)"
+  set_output components-deleted "$DESTRUCTIVE_COUNT"
+
+  # What the change adds and what it only changes, for the deploy plan in the report.
+  PLAN_JSON=""
+  if [[ -n "$DELTA_FROM" ]]; then
+    PLAN_JSON="$work/plan.json"
+    git -c core.quotepath=off diff --name-status --find-renames "$DELTA_FROM" "$DELTA_TO" -- "${dirs[@]}" >"$work/name-status.txt"
+    kit_node plan --name-status "$work/name-status.txt" --out "$PLAN_JSON"
+  fi
 }
 
 # Sets TEST_LEVEL (RunSpecifiedTests|RunLocalTests|RunAllTestsInOrg|RunRelevantTests|NoTestRun|none),
@@ -174,9 +197,12 @@ publish_report() {
   local kind="$1" result="$2" marker_kind="$3" pr="$4"
   shift 4
   local md="$WORK/report.md"
+  local extra=()
+  [[ -n "${PLAN_JSON:-}" ]] && extra+=(--plan "$PLAN_JSON")
+  is_true "${KIT_ANNOTATIONS:-true}" && extra+=(--annotate "$(git rev-parse --show-toplevel)")
   kit_node report --kind "$kind" --result "$result" --package "$PACKAGE_XML" --destructive "$DESTRUCTIVE_XML" \
     --destructive-mode "${DESTRUCTIVE_MODE:-post}" --test-level "${TEST_LEVEL:-}" --md "$md" \
-    --summary "$WORK/summary.json" --marker-kind "$marker_kind" --set-outputs "$@"
+    --summary "$WORK/summary.json" --marker-kind "$marker_kind" --set-outputs "${extra[@]}" "$@"
   if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then cat "$md" >>"$GITHUB_STEP_SUMMARY"; fi
   if [[ -n "$pr" ]] && is_true "${KIT_PR_COMMENT:-true}"; then
     kit_node comment --kind "$marker_kind" --pr "$pr" --body "$md" ||

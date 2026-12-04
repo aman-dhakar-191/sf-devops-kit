@@ -2,6 +2,8 @@
 // Turns `sf project deploy ... --json` output into a short summary and a Markdown
 // report used for the pull request comment and the job summary.
 
+const { groupPlan } = require('./plan');
+
 const MARKER_PREFIX = 'sf-devops-kit';
 const MAX_ROWS = 50;
 
@@ -62,10 +64,35 @@ function deployedCoverage(coverage, packageTypes) {
   return { rows: relevant, percent: pct(covered, total) };
 }
 
+/**
+ * Coverage gate: every changed Apex class or trigger (test classes aside) must reach the
+ * threshold. One with no coverage row has no lines to cover (an interface, say) and passes.
+ */
+function coverageGate(out, packageTypes = {}, testClasses = [], threshold = 75) {
+  const r = normalize(out);
+  const tests = new Set(testClasses.map((t) => String(t).toLowerCase()));
+  const byName = new Map(r.coverage.map((c) => [String(c.name).toLowerCase(), c]));
+  const names = [...(packageTypes.ApexClass || []), ...(packageTypes.ApexTrigger || [])].filter(
+    (n) => !tests.has(String(n).toLowerCase()),
+  );
+  const failed = [];
+  const unmeasured = [];
+  for (const n of names) {
+    const c = byName.get(String(n).toLowerCase());
+    if (!c || c.percent == null) unmeasured.push(n);
+    else if (c.percent < threshold) failed.push({ name: n, percent: c.percent });
+  }
+  return { threshold: Number(threshold), checked: names.length, failed, unmeasured };
+}
+
 function summarize(out, ctx = {}) {
   const r = normalize(out);
   const cov = deployedCoverage(r.coverage, ctx.packageTypes || {});
+  const gate = ctx.gate || null;
   return {
+    belowCoverage: gate ? gate.failed.map((f) => f.name).join(',') : '',
+    gateFailed: !!(gate && gate.failed.length),
+    deletionsBlocked: !!(ctx.guard && ctx.guard.blocked),
     jobId: r.id,
     status: r.status,
     success: r.success,
@@ -85,7 +112,7 @@ const TITLES = {
   'dry-run': 'Salesforce deployment (dry run)',
 };
 
-function listBlock(title, types) {
+function listBlock(title, types, open = false) {
   const lines = [];
   for (const [type, members] of Object.entries(types)) {
     for (const m of members) lines.push(`| ${cell(type)} | ${cell(m)} |`);
@@ -93,7 +120,34 @@ function listBlock(title, types) {
   if (!lines.length) return '';
   const shown = lines.slice(0, MAX_ROWS);
   const more = lines.length > MAX_ROWS ? `\n\n…and ${lines.length - MAX_ROWS} more.` : '';
-  return `<details><summary>${title} (${lines.length})</summary>\n\n| Type | Name |\n|---|---|\n${shown.join('\n')}${more}\n\n</details>`;
+  return `<details${open ? ' open' : ''}><summary>${title} (${lines.length})</summary>\n\n| Type | Name |\n|---|---|\n${shown.join('\n')}${more}\n\n</details>`;
+}
+
+/** Deploy plan: what the change adds, changes and deletes, grouped by metadata type. */
+function planBlock(packageTypes, destructiveTypes, plan, destructiveMode) {
+  const rows = groupPlan(packageTypes, destructiveTypes, plan);
+  if (!rows.length) return '';
+  const total = (k) => rows.reduce((n, r) => n + r[k].length, 0);
+  const deletes = destructiveMode === 'none' ? 0 : total('deleted');
+  const counts = plan
+    ? `Adds ${total('added')}, changes ${total('changed')}, deletes ${deletes}.`
+    : `Deploys ${total('added') + total('changed')}, deletes ${deletes}.`;
+  const head = plan ? '| Type | New | Changed | Deleted |\n|---|---|---|---|' : '| Type | Deployed | Deleted |\n|---|---|---|';
+  const shown = rows.slice(0, MAX_ROWS).map((r) =>
+    plan
+      ? `| ${cell(r.type)} | ${r.added.length || ''} | ${r.changed.length || ''} | ${r.deleted.length || ''} |`
+      : `| ${cell(r.type)} | ${r.added.length + r.changed.length || ''} | ${r.deleted.length || ''} |`,
+  );
+  const more = rows.length > MAX_ROWS ? `\n\n…and ${rows.length - MAX_ROWS} more types.` : '';
+  const members = [];
+  for (const r of rows) {
+    for (const m of r.added) members.push(`| ${cell(r.type)} | ${cell(m)} | new |`);
+    for (const m of r.changed) members.push(`| ${cell(r.type)} | ${cell(m)} | ${plan ? 'changed' : 'deployed'} |`);
+  }
+  const list = members.length
+    ? `\n\n<details><summary>Components to deploy (${members.length})</summary>\n\n| Type | Name | Change |\n|---|---|---|\n${members.slice(0, MAX_ROWS).join('\n')}${members.length > MAX_ROWS ? `\n\n…and ${members.length - MAX_ROWS} more.` : ''}\n\n</details>`
+    : '';
+  return `#### Deploy plan\n\n${counts}\n\n${head}\n${shown.join('\n')}${more}${list}`;
 }
 
 /**
@@ -121,13 +175,24 @@ function renderReport(out, ctx = {}) {
   const sel = ctx.selection || {};
   const parts = [];
 
-  const verdict = r.success ? 'passed ✅' : r.status === 'Canceled' ? 'canceled ⚪' : 'failed ❌';
+  const gate = ctx.gate || null;
+  const guard = ctx.guard || null;
+  const held = r.success && ((gate && gate.failed.length) || (guard && guard.blocked));
+  const verdict = held ? 'blocked ⛔' : r.success ? 'passed ✅' : r.status === 'Canceled' ? 'canceled ⚪' : 'failed ❌';
   parts.push(`### ${title} ${verdict}`);
   const facts = [`**Status:** ${cell(r.status)}`];
   if (r.id) facts.push(`**Job ID:** \`${cell(r.id)}\``);
   if (ctx.testLevel) facts.push(`**Test level:** ${cell(ctx.testLevel)}`);
   parts.push(facts.join(' · '));
   if (ctx.note) parts.push(ctx.note);
+  if (held) parts.push('Salesforce accepted the change, but a check below needs attention before this can merge.');
+  if (guard && guard.count) {
+    parts.push(
+      guard.blocked
+        ? `**Deletions need approval:** this change deletes ${guard.count} component(s), listed below. Add the \`${cell(guard.label)}\` label to the pull request to approve them, then run this check again.`
+        : `**Deletions approved:** ${guard.count} component(s) will be deleted; the pull request has the \`${cell(guard.label)}\` label.`,
+    );
+  }
   if (!r.success && r.message && !r.componentErrors.length && !r.testFailures.length) {
     parts.push(`> ${cell(r.message).slice(0, 1500)}`);
   }
@@ -172,6 +237,15 @@ function renderReport(out, ctx = {}) {
     parts.push(`#### Coverage warnings\n\n${lines.join('\n')}`);
   }
 
+  if (gate && r.success) {
+    if (gate.failed.length) {
+      const rows = gate.failed.map((f) => `| ${cell(f.name)} | ${f.percent}% |`);
+      parts.push(`#### Coverage gate ❌\n\nThese changed classes are under ${gate.threshold}%:\n\n| Class | Coverage |\n|---|---|\n${rows.join('\n')}`);
+    } else if (gate.checked) {
+      parts.push(`**Coverage gate:** every changed class is at or above ${gate.threshold}% ✅`);
+    }
+  }
+
   if (sel.testLevel) {
     const lines = [`Why: ${cell(sel.reason)}`];
     for (const [component, picks] of Object.entries(sel.reasons || {})) {
@@ -181,11 +255,12 @@ function renderReport(out, ctx = {}) {
     parts.push(`<details><summary>How tests were chosen</summary>\n\n${lines.join('\n')}\n\n</details>`);
   }
 
-  const changed = listBlock('Changed metadata', ctx.packageTypes || {});
-  if (changed) parts.push(changed);
+  const plan = planBlock(ctx.packageTypes || {}, ctx.destructiveTypes || {}, ctx.plan, ctx.destructiveMode);
+  if (plan) parts.push(plan);
   const destructive = listBlock(
     `Deletions, ${ctx.destructiveMode === 'pre' ? 'before' : 'after'} the deploy`,
     ctx.destructiveTypes || {},
+    guard && guard.blocked,
   );
   if (destructive) parts.push(destructive);
   if (r.componentWarnings.length) parts.push(`${r.componentWarnings.length} component warning(s) were reported; see the workflow log.`);
@@ -212,4 +287,4 @@ function parseMeta(body) {
   }
 }
 
-module.exports = { normalize, summarize, renderReport, parseMeta, deployedCoverage, MARKER_PREFIX };
+module.exports = { normalize, summarize, renderReport, parseMeta, deployedCoverage, coverageGate, planBlock, cell, MARKER_PREFIX };

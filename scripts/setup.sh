@@ -5,6 +5,7 @@
 # Inputs (environment):
 #   KIT_SF_VERSION     exact @salesforce/cli version, e.g. 2.160.6
 #   KIT_SGD_VERSION    exact sfdx-git-delta version, e.g. 6.45.1 ("none" skips the plugin)
+#   KIT_CODE_ANALYZER_VERSION  exact Code Analyzer plugin version, for scan ("none" skips it)
 #   KIT_HOME           cache root, default ~/.sf-devops-kit
 #   KIT_LOGIN          "false" to install only
 #   KIT_AUTH_URL       SFDX auth URL (force://...)
@@ -15,12 +16,14 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 SF_VERSION="${KIT_SF_VERSION:?sf-cli-version is required}"
 SGD_VERSION="${KIT_SGD_VERSION:-none}"
+CA_VERSION="${KIT_CODE_ANALYZER_VERSION:-none}"
 KIT_HOME="${KIT_HOME:-$HOME/.sf-devops-kit}"
 ORG_ALIAS="${KIT_ORG_ALIAS:-sf-devops-kit-org}"
 
 version_re='^[0-9A-Za-z][0-9A-Za-z.+-]*$'
 [[ "$SF_VERSION" =~ $version_re ]] || die "sf-cli-version '$SF_VERSION' is not an exact version like 2.160.6"
 [[ "$SGD_VERSION" =~ $version_re ]] || die "sgd-version '$SGD_VERSION' is not an exact version like 6.45.1"
+[[ "$CA_VERSION" =~ $version_re ]] || die "code-analyzer-version '$CA_VERSION' is not an exact version like 5.16.0"
 [[ "$ORG_ALIAS" =~ ^[A-Za-z0-9._-]+$ ]] || die "org-alias may only contain letters, digits, dot, dash and underscore"
 
 command -v node >/dev/null || die "Node.js is required on the runner (GitHub-hosted runners have it; otherwise add actions/setup-node first)."
@@ -28,6 +31,8 @@ command -v npm >/dev/null || die "npm is required on the runner."
 command -v git >/dev/null || die "git is required on the runner."
 
 install_root="$KIT_HOME/sf-$SF_VERSION-sgd-$SGD_VERSION"
+# Must match the cache path in the action.yml files.
+[[ "$CA_VERSION" != "none" ]] && install_root="$install_root-ca-$CA_VERSION"
 cli_prefix="$install_root/cli"
 data_dir="$install_root/data"
 mkdir -p "$cli_prefix" "$data_dir"
@@ -88,6 +93,32 @@ if [[ "$SGD_VERSION" != "none" ]]; then
       fs.writeFileSync(f, JSON.stringify(list, null, 2));
     ' "$allow"
     sf plugins install "sfdx-git-delta@$SGD_VERSION"
+  fi
+  endgroup
+fi
+
+plugin_version() { # plugin_version NAME: installed version of a user plugin, or empty
+  sf plugins --json 2>/dev/null | node -e '
+    let s = "";
+    process.stdin.on("data", (d) => (s += d)).on("end", () => {
+      try {
+        const out = JSON.parse(s);
+        const list = Array.isArray(out) ? out : out.result || [];
+        const p = list.find((x) => x.name === process.argv[1]);
+        process.stdout.write(p ? p.version : "");
+      } catch { process.stdout.write(""); }
+    });' "$1"
+}
+
+if [[ "$CA_VERSION" != "none" ]]; then
+  group "Install Salesforce Code Analyzer $CA_VERSION"
+  installed="$(plugin_version @salesforce/plugin-code-analyzer)"
+  if [[ "$installed" == "$CA_VERSION" ]]; then
+    log "Using cached Code Analyzer $installed"
+  else
+    # Signed by Salesforce, so the CLI verifies it without a prompt.
+    sf plugins install "code-analyzer@$CA_VERSION" </dev/null ||
+      die "Could not install the Code Analyzer plugin $CA_VERSION; see the log above."
   fi
   endgroup
 fi

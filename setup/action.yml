@@ -40,7 +40,7 @@ inputs:
     required: false
     default: '6.45.1'
   cache:
-    description: 'Cache the installed CLI and plugin between runs.'
+    description: 'Cache the installed CLI and plugins between runs.'
     required: false
     default: 'true'
 outputs:

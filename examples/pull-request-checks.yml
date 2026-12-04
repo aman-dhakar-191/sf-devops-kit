@@ -1,0 +1,78 @@
+# Copy to .github/workflows/pull-request-checks.yml in your Salesforce project.
+# Every v1.x check on a pull request: code scan, LWC tests, and a validation with the
+# coverage gate and the deletion guard. Make the jobs required status checks in branch
+# protection so a failing pull request can't be merged.
+name: Pull request checks
+
+on:
+  pull_request:
+    branches: [main]
+    # labeled/unlabeled rerun the checks when someone adds the allow-deletions label.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: write # for the results comments and the label lookup
+
+jobs:
+  # Every job reruns on a label change too. Skipping one would report it as passed and hide
+  # an earlier failure from a required status check.
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: aman-dhakar-191/sf-devops-kit@v1
+        with:
+          command: scan
+          scan-severity-threshold: High # fail on new High or Critical findings
+
+  lwc-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: aman-dhakar-191/sf-devops-kit@v1
+        id: lwc
+        with:
+          command: lwc-test
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.lwc.outputs.junit-file != ''
+        with:
+          name: lwc-test-results
+          path: ${{ steps.lwc.outputs.junit-file }}
+
+  validate:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: sf-validate-${{ github.event.pull_request.number }}
+      cancel-in-progress: false # Salesforce keeps deploying even if the job is cancelled
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: aman-dhakar-191/sf-devops-kit@v1
+        id: validate
+        with:
+          command: validate
+          auth-url: ${{ secrets.SFDX_AUTH_URL }}
+          coverage-gate: true
+          deletion-guard: true
+      - name: Tell the team about failures
+        if: failure()
+        uses: aman-dhakar-191/sf-devops-kit@v1
+        with:
+          command: notify
+          slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}
+          notify-status: failure
+          notify-title: Validation failed for PR #${{ github.event.pull_request.number }}
+          notify-message: |
+            Tests failed: ${{ steps.validate.outputs.tests-failed }}
+            Under coverage: ${{ steps.validate.outputs.below-coverage }}
+            Deletions blocked: ${{ steps.validate.outputs.deletions-blocked }}

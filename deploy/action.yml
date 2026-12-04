@@ -36,7 +36,7 @@ inputs:
     required: false
     default: '6.45.1'
   cache:
-    description: 'Cache the installed CLI and plugin between runs.'
+    description: 'Cache the installed CLI and plugins between runs.'
     required: false
     default: 'true'
   working-directory:
@@ -48,15 +48,15 @@ inputs:
     required: false
     default: ''
   delta:
-    description: 'Deploy only what changed (sfdx-git-delta). Set to false to deploy everything in source-dir.'
+    description: 'Work only on what changed. Set to false to deploy everything in source-dir (validate, deploy) or run every Jest test (lwc-test).'
     required: false
     default: 'true'
   delta-from:
-    description: 'Commit the delta starts from. `auto` uses the pull request base, or the commit before the push.'
+    description: 'Commit the change starts from. `auto` uses the pull request base, or the commit before the push.'
     required: false
     default: 'auto'
   delta-to:
-    description: 'Commit the delta ends at.'
+    description: 'Commit the change ends at.'
     required: false
     default: 'HEAD'
   ignore-file:
@@ -68,7 +68,7 @@ inputs:
     required: false
     default: 'post'
   test-level:
-    description: '`smart` picks the tests for the changed Apex. Or a Salesforce test level: RunSpecifiedTests, RunLocalTests, RunAllTestsInOrg, RunRelevantTests, NoTestRun.'
+    description: '`smart` picks the tests for the changed Apex. Or a Salesforce test level: RunSpecifiedTests, RunLocalTests, RunAllTestsInOrg, RunRelevantTests (beta, validate and deploy only), NoTestRun.'
     required: false
     default: 'smart'
   tests:
@@ -80,7 +80,7 @@ inputs:
     required: false
     default: 'RunLocalTests'
   coverage-threshold:
-    description: 'Coverage percent under which a class is flagged in the report.'
+    description: 'Coverage percent under which a class is flagged in the report (and fails the run with coverage-gate).'
     required: false
     default: '75'
   wait:
@@ -107,6 +107,10 @@ inputs:
     description: 'For deploy: check the deploy and run tests, but save nothing to the org.'
     required: false
     default: 'false'
+  annotations:
+    description: 'Put errors, test failures and findings on the changed lines of the pull request diff.'
+    required: false
+    default: 'true'
   pr-comment:
     description: 'Post the results as a pull request comment (updated in place on each run).'
     required: false
@@ -130,14 +134,17 @@ outputs:
     description: 'Salesforce deploy job ID. For a validation, this is the ID to quick deploy.'
     value: ${{ steps.deploy.outputs.job-id }}
   status:
-    description: 'Salesforce status: Succeeded, Failed, Canceled, or NoChanges.'
+    description: 'Result: Succeeded, Failed, Canceled, or NoChanges.'
     value: ${{ steps.deploy.outputs.status }}
   deploy-type:
     description: 'What ran: validation, deploy, dry-run, quick-deploy, or none.'
     value: ${{ steps.deploy.outputs.deploy-type }}
   has-changes:
-    description: 'true when the delta has anything to deploy or delete.'
+    description: 'true when the change has anything to deploy, delete, scan or test.'
     value: ${{ steps.deploy.outputs.has-changes }}
+  components-deleted:
+    description: 'Number of components the change deletes.'
+    value: ${{ steps.deploy.outputs.components-deleted }}
   test-level:
     description: 'Test level that was used (none means no Apex changed).'
     value: ${{ steps.deploy.outputs.test-level }}
@@ -145,13 +152,13 @@ outputs:
     description: 'Comma-separated tests run with RunSpecifiedTests.'
     value: ${{ steps.deploy.outputs.tests }}
   tests-run:
-    description: 'Number of Apex tests run.'
+    description: 'Number of tests run.'
     value: ${{ steps.deploy.outputs.tests-run }}
   tests-failed:
-    description: 'Number of Apex tests that failed.'
+    description: 'Number of tests that failed.'
     value: ${{ steps.deploy.outputs.tests-failed }}
   coverage:
-    description: 'Code coverage percent of the changed Apex.'
+    description: 'Code coverage percent of the changed Apex (apex-test: of the test run).'
     value: ${{ steps.deploy.outputs.coverage }}
   components-deployed:
     description: 'Number of components deployed.'
@@ -210,6 +217,7 @@ runs:
         KIT_VALIDATION_ID: ${{ inputs.validation-id }}
         KIT_QUICK_DEPLOY_FALLBACK: ${{ inputs.quick-deploy-fallback }}
         KIT_DRY_RUN: ${{ inputs.dry-run }}
+        KIT_ANNOTATIONS: ${{ inputs.annotations }}
         KIT_PR_COMMENT: ${{ inputs.pr-comment }}
         KIT_COMMENT_AUTHOR: ${{ inputs.comment-author }}
         KIT_GITHUB_TOKEN: ${{ inputs.github-token }}

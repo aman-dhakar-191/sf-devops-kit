@@ -39,3 +39,11 @@ flags anything under `coverage-threshold`. If a validation fails on coverage, ad
 `@tests` note pointing at the tests that cover the class, or set `test-level: RunLocalTests`.
 
 The **How tests were chosen** section of the comment shows which rule picked each test.
+
+## Salesforce's RunRelevantTests
+
+Salesforce is adding its own selection, the `RunRelevantTests` test level, in beta.
+Salesforce picks the tests from the deployed components on its side. You can try it with
+`test-level: RunRelevantTests` for `validate` and `deploy`; the kit passes it through as is.
+`smart` stays the default: it works in every org today, shows in the comment why each test
+was picked, and honours `@tests` notes.
