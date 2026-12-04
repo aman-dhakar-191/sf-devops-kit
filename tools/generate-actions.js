@@ -69,7 +69,7 @@ const INPUTS = [
   I('github-token', 'Token for the pull request comment and lookups.', '${{ github.token }}', PR, 'KIT_GITHUB_TOKEN'),
   I('slack-webhook-url', 'For notify: Slack incoming webhook URL. Store it in a secret.', '', ['notify'], 'KIT_SLACK_WEBHOOK_URL'),
   I('teams-webhook-url', 'For notify: Microsoft Teams webhook URL (a Workflows "post to a channel when a webhook request is received" URL). Store it in a secret.', '', ['notify'], 'KIT_TEAMS_WEBHOOK_URL'),
-  I('notify-status', 'For notify: the result to report, such as `${{ job.status }}` or a status output (Succeeded, Failed).', '', ['notify'], 'KIT_NOTIFY_STATUS'),
+  I('notify-status', 'For notify: the result to report, such as the job status (job.status in a workflow expression) or a status output (Succeeded, Failed).', '', ['notify'], 'KIT_NOTIFY_STATUS'),
   I('notify-title', 'For notify: headline. Defaults to the workflow name and the result.', '', ['notify'], 'KIT_NOTIFY_TITLE'),
   I('notify-message', 'For notify: extra text, one fact per line as `Label: value`.', '', ['notify'], 'KIT_NOTIFY_MESSAGE'),
 ];
@@ -229,7 +229,17 @@ function inputsDoc() {
   return L.join('\n') + '\n';
 }
 
+// GitHub evaluates ${{ }} anywhere in action.yml, descriptions included, and refuses to load
+// an action whose description has one. Stop the generator before it writes such a file.
+function checkDescriptions() {
+  const bad = [...INPUTS, ...OUTPUTS, ...Object.values(META).map(([name, description]) => ({ name, description }))]
+    .filter((x) => String(x.description).includes('${{'))
+    .map((x) => x.name);
+  if (bad.length) throw new Error(`Descriptions must not contain \${{ (GitHub would refuse the action): ${bad.join(', ')}`);
+}
+
 function files() {
+  checkDescriptions();
   const out = { 'action.yml': actionYml('root') };
   for (const c of COMMANDS) out[`${c}/action.yml`] = actionYml(c);
   out['docs/inputs.md'] = inputsDoc();

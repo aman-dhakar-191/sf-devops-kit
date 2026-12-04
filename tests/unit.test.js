@@ -172,3 +172,14 @@ test('generated action.yml files and docs/inputs.md are up to date', () => {
     assert.equal(fs.readFileSync(path.join(__dirname, '..', rel), 'utf8'), content, `${rel} is stale; run npm run generate`);
   }
 });
+
+test('no action.yml has an expression in a description (GitHub refuses to load it)', () => {
+  const root = path.join(__dirname, '..');
+  const ymls = ['action.yml', ...fs.readdirSync(root).filter((d) => fs.existsSync(path.join(root, d, 'action.yml'))).map((d) => `${d}/action.yml`)];
+  assert.ok(ymls.length > 1);
+  for (const rel of ymls) {
+    fs.readFileSync(path.join(root, rel), 'utf8').split('\n').forEach((line, i) => {
+      assert.ok(!(/^\s*description:/.test(line) && line.includes('${{')), `${rel}:${i + 1} has \${{ in a description`);
+    });
+  }
+});
