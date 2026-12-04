@@ -455,7 +455,36 @@ export KIT_PULL_REQUEST=21 FAKE_RESULT="$T/fail.json" FAKE_RC=1
 if bash "$ROOT/scripts/revalidate.sh" >"$T/reval2.log" 2>&1; then cat "$T/reval2.log"; echo "not ok - a failed re-validation should fail"; exit 1; fi
 check "failed output" grep -qx 'failed=21' "$GITHUB_OUTPUT"
 check "failed status on the head" grep -q "^$FEATURE failure sf-devops-kit/validate Validation against main" "$FAKE_GH/statuses.log"
-unset KIT_PULL_REQUEST KIT_COMMIT_STATUS
+unset KIT_PULL_REQUEST
 export FAKE_RESULT="$T/ok.json" FAKE_RC=0
+
+# e. The pull request's own run, on a merge GitHub built before main moved, finishes last:
+#    it must not replace the newer result. (The event already names the new base; the merge
+#    commit's parent shows what was really validated.)
+cp "$FAKE_GH/comment-21.md" "$T/comment-21.before"
+git checkout -q merge-ref
+cat >"$T/pr21.json" <<EOF
+{"pull_request":{"number":21,"base":{"ref":"main","sha":"$NEW_BASE"},"head":{"sha":"$FEATURE"}}}
+EOF
+revalidate_env
+export GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$T/pr21.json"
+bash "$ROOT/scripts/validate.sh" >"$T/late.log" 2>&1 || { cat "$T/late.log"; exit 1; }
+check "a late run against an older base says why it stops" grep -q 'already shows a validation against a newer base' "$T/late.log"
+check "a late run does not validate" test ! -s "$FAKE_LOG"
+check "a late run leaves the comment" cmp -s "$FAKE_GH/comment-21.md" "$T/comment-21.before"
+check "a late run sets no status" test ! -s "$FAKE_GH/statuses.log"
+
+# f. A run against the same new base does replace it.
+git checkout -q --detach "$NEW_BASE"
+git merge -q --no-ff feature -m 'merge ref on the new base'
+revalidate_env
+export GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$T/pr21.json"
+bash "$ROOT/scripts/validate.sh" >"$T/fresh.log" 2>&1 || { cat "$T/fresh.log"; exit 1; }
+check "a run against the newest base validates" grep -q '^project deploy validate ' "$FAKE_LOG"
+check "a run against the newest base updates the comment" bash -c "! cmp -s '$FAKE_GH/comment-21.md' '$T/comment-21.before'"
+check "the comment records what it validated" grep -q "sf-devops-kit:against {\"base\":\"$NEW_BASE\",\"head\":\"$FEATURE\"}" "$FAKE_GH/comment-21.md"
+check "a run against the newest base sets the status" grep -q "^$FEATURE success sf-devops-kit/validate" "$FAKE_GH/statuses.log"
+unset KIT_COMMIT_STATUS
+git checkout -q --detach "$NEW_BASE"
 
 echo "# $pass checks passed"

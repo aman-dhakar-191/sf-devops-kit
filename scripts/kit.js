@@ -14,6 +14,7 @@
 //   node kit.js open-prs --base main
 //   node kit.js pr-event --pr 12 --base main --base-sha SHA --out event.json
 //   node kit.js commit-status --sha SHA --state success --description TEXT
+//   node kit.js superseded --pr 12 --head SHA --base SHA
 //   node kit.js scan-report | apex-test-report | lwc-test-report | notify   (see the scripts)
 const fs = require('fs');
 const { readManifest, countMembers } = require('./lib/manifest');
@@ -75,6 +76,23 @@ function setOutputs(summary, kind) {
   for (const l of lines) console.log(`[sf-devops-kit] output ${l}`);
 }
 
+/** How `other` relates to `ours`: 'newer' when ours is an ancestor of it, 'older', 'same' or 'unknown'. */
+async function baseRelation(client, repo, ours, other) {
+  if (ours === other) return 'same';
+  const { spawnSync } = require('child_process');
+  const isAncestor = (a, b) => spawnSync('git', ['merge-base', '--is-ancestor', a, b]).status;
+  const fwd = isAncestor(ours, other);
+  if (fwd === 0) return 'newer';
+  if (fwd === 1) return isAncestor(other, ours) === 0 ? 'older' : 'unknown';
+  // One of the commits is not in this clone; ask GitHub.
+  try {
+    const cmp = await client.request('GET', `/repos/${repo}/compare/${ours}...${other}`);
+    return { ahead: 'newer', behind: 'older', identical: 'same' }[cmp && cmp.status] || 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   const a = args(rest);
@@ -126,6 +144,7 @@ async function main() {
         coverageThreshold: process.env.KIT_COVERAGE_THRESHOLD,
         quickDeployable: a['quick-deployable'] === 'true',
         meta: a.meta ? JSON.parse(a.meta) : null,
+        against: a.against ? JSON.parse(a.against) : null,
         note: a.note,
         noChanges: a['no-changes'] === true || a['no-changes'] === 'true',
         markerKind: a['marker-kind'],
@@ -231,6 +250,27 @@ async function main() {
         description: String(a.description || '').slice(0, 140),
         ...(runUrl ? { target_url: runUrl } : {}),
       });
+      return;
+    }
+    case 'superseded': {
+      // Prints why this run's result is older than what the pull request shows, or nothing.
+      const { parseAgainst, supersededReason } = require('./lib/freshness');
+      const repo = process.env.GITHUB_REPOSITORY;
+      const client = gh.client();
+      let currentHead = '';
+      try {
+        const pr = await client.request('GET', `/repos/${repo}/pulls/${a.pr}`);
+        currentHead = (pr && pr.head && pr.head.sha) || '';
+      } catch (e) {
+        if (e.status !== 404) throw e;
+      }
+      const comment = await gh.findComment(client, repo, a.pr, 'validate', process.env.KIT_COMMENT_AUTHOR || '');
+      const recorded = comment ? parseAgainst(comment.body) : null;
+      let relation = 'unknown';
+      if (recorded && recorded.head === a.head && recorded.base !== a.base) {
+        relation = await baseRelation(client, repo, a.base, recorded.base);
+      }
+      process.stdout.write(supersededReason({ ours: { base: a.base, head: a.head }, currentHead, recorded, relation }));
       return;
     }
     case 'find-validation': {

@@ -69,9 +69,24 @@ limit validations at once, and remember that a newer push cancels the older run 
 - `revalidate`: `revalidated`, `failed`, `skipped` (comma separated numbers). The step fails
   when any re-validation fails.
 
+## When results finish out of order
+
+A pull request's own run can start on GitHub's merge commit before GitHub has rebuilt it
+against the moved base, and finish after `revalidate`. So every validate comment records the
+base and head it validated, and `validate` (in both kinds of run) only writes the comment and
+the commit status when its result is not older than the one the pull request shows:
+
+- A run whose base is older than the base in the pull request's comment stops before it
+  validates, and logs why. It checks again before it writes, in case a newer result landed
+  while it ran.
+- A run for a commit the pull request has moved past stops the same way; the run for the new
+  commit reports.
+- The base that counts is the merge commit's first parent, which is what was really
+  validated, not the base in the event.
+- When the order can't be told, for example after the base branch was force-pushed, the run
+  that finishes last reports.
+
 ## Limits
 
-- A pull request run that started on GitHub's stale merge commit can finish after
-  `revalidate` and overwrite the comment and status. Quick deploy is still safe, because its
-  fingerprint won't match the merged code, and it deploys the delta instead.
-- Check out with `fetch-depth: 0`, so the pull request can be merged onto the base.
+- Check out with `fetch-depth: 0`, so the pull request can be merged onto the base and the
+  bases can be compared without asking GitHub.
