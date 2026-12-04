@@ -5,7 +5,7 @@ with [`sfdx-lwc-jest`](https://github.com/salesforce/sfdx-lwc-jest). It needs no
 Salesforce CLI.
 
 ```yaml
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 20
           cache: npm

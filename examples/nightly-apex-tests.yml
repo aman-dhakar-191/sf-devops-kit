@@ -15,7 +15,7 @@ jobs:
   apex-tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: aman-dhakar-191/sf-devops-kit@v1
         id: tests
         with:
@@ -23,7 +23,7 @@ jobs:
           auth-url: ${{ secrets.SANDBOX_AUTH_URL }}
           test-level: RunLocalTests
           wait: 120
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && steps.tests.outputs.junit-file != ''
         with:
           name: apex-test-results

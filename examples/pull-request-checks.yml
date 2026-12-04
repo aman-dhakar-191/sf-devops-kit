@@ -20,7 +20,7 @@ jobs:
   scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: aman-dhakar-191/sf-devops-kit@v1
@@ -31,10 +31,10 @@ jobs:
   lwc-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 20
           cache: npm
@@ -42,7 +42,7 @@ jobs:
         id: lwc
         with:
           command: lwc-test
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && steps.lwc.outputs.junit-file != ''
         with:
           name: lwc-test-results
@@ -54,7 +54,7 @@ jobs:
       group: sf-validate-${{ github.event.pull_request.number }}
       cancel-in-progress: false # Salesforce keeps deploying even if the job is cancelled
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: aman-dhakar-191/sf-devops-kit@v1

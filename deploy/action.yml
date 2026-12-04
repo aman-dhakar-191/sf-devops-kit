@@ -172,7 +172,7 @@ runs:
     - name: Restore cached Salesforce CLI
       id: cache
       if: inputs.cache == 'true'
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ~/.sf-devops-kit/sf-${{ inputs.sf-cli-version }}-sgd-${{ inputs.sgd-version }}
         key: sf-devops-kit-${{ runner.os }}-${{ runner.arch }}-sf-${{ inputs.sf-cli-version }}-sgd-${{ inputs.sgd-version }}
@@ -191,7 +191,7 @@ runs:
       run: bash "${{ github.action_path }}/../scripts/setup.sh"
     - name: Save Salesforce CLI to cache
       if: inputs.cache == 'true' && steps.cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       continue-on-error: true
       with:
         path: ~/.sf-devops-kit/sf-${{ inputs.sf-cli-version }}-sgd-${{ inputs.sgd-version }}
