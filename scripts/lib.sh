@@ -63,3 +63,20 @@ kit_workdir() {
 require_org() {
   [[ -n "${KIT_ORG_ALIAS:-}" ]] || die "No org alias set; the setup step must run first."
 }
+
+# The branch whose open pull requests open-prs and revalidate look at: base-branch, or the
+# branch that was pushed.
+base_branch() {
+  if [[ -n "${KIT_BASE_BRANCH:-}" ]]; then echo "$KIT_BASE_BRANCH"; return; fi
+  case "${GITHUB_EVENT_NAME:-}" in
+    pull_request | pull_request_target)
+      err "base-branch is empty, and a pull request run has no pushed branch. Run this on push, or set base-branch." >&2
+      return 1
+      ;;
+  esac
+  if [[ "${GITHUB_REF:-}" != refs/heads/* ]]; then
+    err "base-branch is empty and this run is not for a branch (GITHUB_REF is '${GITHUB_REF:-}'). Set base-branch." >&2
+    return 1
+  fi
+  echo "${GITHUB_REF#refs/heads/}"
+}

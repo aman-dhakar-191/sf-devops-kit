@@ -1,0 +1,64 @@
+# Copy to .github/workflows/revalidate-open-prs.yml in your Salesforce project.
+# When main moves, validate every open pull request into main again, against the new main.
+# GitHub reruns a pull request's checks only when the pull request itself changes, so without
+# this an open pull request can show a green validation of code that no longer exists.
+#
+# Cost: one validation in the org (with its Apex tests) per open pull request, per push to
+# main, up to max-pull-requests. Use it with pull-request-checks.yml and the same
+# commit-status name, and make that status a required check.
+name: Revalidate open pull requests
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A newer push to main makes an older re-validation pointless, so it is cancelled.
+concurrency:
+  group: revalidate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      pull-requests: ${{ steps.open.outputs.pull-requests }}
+      count: ${{ steps.open.outputs.count }}
+    steps:
+      - uses: aman-dhakar-191/sf-devops-kit/open-prs@v1
+        id: open
+        with:
+          max-pull-requests: 5
+
+  revalidate:
+    needs: list
+    if: needs.list.outputs.count != '0'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write # the results comment
+      statuses: write # the commit status on the pull request
+    strategy:
+      fail-fast: false
+      max-parallel: 2 # validations at once in the org
+      matrix:
+        pr: ${{ fromJSON(needs.list.outputs.pull-requests) }}
+    # Same group as the pull request's own validate job, so the two never validate one
+    # pull request at the same time.
+    concurrency:
+      group: sf-validate-${{ matrix.pr }}
+      cancel-in-progress: false # Salesforce keeps deploying even if the job is cancelled
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: aman-dhakar-191/sf-devops-kit/revalidate@v1
+        with:
+          pull-request: ${{ matrix.pr }}
+          auth-url: ${{ secrets.SFDX_AUTH_URL }}
+          commit-status: sf-devops-kit/validate
+          # Use the same validate settings as pull-request-checks.yml.
+          coverage-gate: true
+          deletion-guard: true

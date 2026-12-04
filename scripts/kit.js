@@ -11,6 +11,9 @@
 //   node kit.js find-validation --sha SHA --source-to HASH --source-from HASH
 //   node kit.js plan --name-status FILE --out plan.json
 //   node kit.js pr-has-label --pr 12 --label allow-deletions
+//   node kit.js open-prs --base main
+//   node kit.js pr-event --pr 12 --base main --base-sha SHA --out event.json
+//   node kit.js commit-status --sha SHA --state success --description TEXT
 //   node kit.js scan-report | apex-test-report | lwc-test-report | notify   (see the scripts)
 const fs = require('fs');
 const { readManifest, countMembers } = require('./lib/manifest');
@@ -193,6 +196,43 @@ async function main() {
       return require('./lib/lwc-test').main(a);
     case 'notify':
       return require('./lib/notify').main(a);
+    case 'open-prs': {
+      const { selectPullRequests, parseMax } = require('./lib/revalidate');
+      const repo = process.env.GITHUB_REPOSITORY;
+      const base = a.base;
+      const prs = await gh.client().paginate(`/repos/${repo}/pulls?state=open&base=${encodeURIComponent(base)}`);
+      const res = selectPullRequests(prs, {
+        repo, base, drafts: ['true', 'yes', '1'].includes(String(process.env.KIT_INCLUDE_DRAFTS || '').toLowerCase()),
+        max: parseMax(process.env.KIT_MAX_PULL_REQUESTS),
+      });
+      process.stdout.write(JSON.stringify(res));
+      return;
+    }
+    case 'pr-event': {
+      // Prints { ok, reason, headSha } and, when ok, writes the event for validate to a.out.
+      const { skipReason, pullRequestEvent } = require('./lib/revalidate');
+      const repo = process.env.GITHUB_REPOSITORY;
+      const pr = await gh.client().request('GET', `/repos/${repo}/pulls/${a.pr}`);
+      const reason = skipReason(pr, {
+        repo, base: a.base, drafts: ['true', 'yes', '1'].includes(String(process.env.KIT_INCLUDE_DRAFTS || '').toLowerCase()),
+      });
+      if (!reason) fs.writeFileSync(a.out, JSON.stringify(pullRequestEvent(pr, a['base-sha'])));
+      process.stdout.write(JSON.stringify({ ok: !reason, reason, headSha: pr.head && pr.head.sha }));
+      return;
+    }
+    case 'commit-status': {
+      const repo = process.env.GITHUB_REPOSITORY;
+      const runUrl = process.env.GITHUB_RUN_ID
+        ? `${process.env.GITHUB_SERVER_URL}/${repo}/actions/runs/${process.env.GITHUB_RUN_ID}`
+        : undefined;
+      await gh.client().request('POST', `/repos/${repo}/statuses/${a.sha}`, {
+        state: a.state,
+        context: process.env.KIT_COMMIT_STATUS,
+        description: String(a.description || '').slice(0, 140),
+        ...(runUrl ? { target_url: runUrl } : {}),
+      });
+      return;
+    }
     case 'find-validation': {
       const client = gh.client();
       const res = await findValidation(client, {

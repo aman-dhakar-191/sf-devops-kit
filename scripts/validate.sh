@@ -13,6 +13,27 @@ WORK="$(kit_workdir)"
 pr="$(kit_node event --field pull_request.number)"
 head_sha="$(kit_node event --field pull_request.head.sha)"
 base_sha="$(kit_node event --field pull_request.base.sha)"
+base_ref="$(kit_node event --field pull_request.base.ref)"
+
+# commit-status: report the result on the pull request's head commit, so a required check
+# follows the newest validation, including one revalidate ran after the base branch moved.
+post_status() { # post_status STATE DESCRIPTION
+  [[ -n "${KIT_COMMIT_STATUS:-}" && -n "$head_sha" ]] || return 0
+  kit_node commit-status --sha "$head_sha" --state "$1" --description "$2" ||
+    warn "Could not set the ${KIT_COMMIT_STATUS} commit status. Give the job 'permissions: statuses: write'."
+}
+against="${base_ref:-the base}${base_sha:+ (${base_sha:0:7})}"
+finish_status() {
+  local rc=$?
+  if [[ $rc -eq 0 ]]; then post_status success "Validated against $against"
+  else post_status failure "Validation against $against failed; see the run"
+  fi
+  exit "$rc"
+}
+if [[ -n "${KIT_COMMIT_STATUS:-}" ]]; then
+  post_status pending "Validating against $against"
+  trap finish_status EXIT
+fi
 
 compute_delta "$WORK"
 
@@ -88,7 +109,7 @@ else
   quick_deployable=false
 fi
 
-publish_report validation "$WORK/result.json" validate "$pr" \
+publish_report validation "$WORK/result.json" validate "$pr" ${KIT_REPORT_NOTE:+--note "$KIT_REPORT_NOTE"} \
   --quick-deployable "$quick_deployable" ${meta:+--meta "$meta"} ${SELECTION_JSON:+--selection "$SELECTION_JSON"} \
   ${guard:+--guard "$guard"} --coverage-gate "$(is_true "${KIT_COVERAGE_GATE:-false}" && echo true || echo false)"
 set_output deploy-type validation

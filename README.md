@@ -18,6 +18,7 @@ Lightning web components, and tell the team in Slack or Teams.
 | **Code scan** | Salesforce Code Analyzer on the changed files, failing only on new findings above a severity. [How](docs/scan.md) |
 | **Apex and LWC tests** | Run Apex tests without a deploy (nightly, JUnit output), and the Jest tests of changed components with no org. [Apex](docs/apex-test.md) · [LWC](docs/lwc-test.md) |
 | **Notifications** | Post results to Slack or Microsoft Teams. [How](docs/notify.md) |
+| **Re-validate when the base moves** | Optional: when `main` moves, validate open pull requests again against it and update their comment and required status. [How](docs/revalidate.md) |
 
 ## Quick start
 
@@ -86,6 +87,8 @@ if you prefer that style.
 | `apex-test` | `aman-dhakar-191/sf-devops-kit/apex-test@v1` | Runs Apex tests in an org without deploying; JUnit output. |
 | `lwc-test` | `aman-dhakar-191/sf-devops-kit/lwc-test@v1` | Runs the Jest tests of the changed Lightning web components. No org needed. |
 | `notify` | `aman-dhakar-191/sf-devops-kit/notify@v1` | Posts a result to Slack and/or Teams webhooks. |
+| `open-prs` | `aman-dhakar-191/sf-devops-kit/open-prs@v1` | Lists the open pull requests into a branch to validate again, for a matrix. No org needed. |
+| `revalidate` | `aman-dhakar-191/sf-devops-kit/revalidate@v1` | Validates open pull requests again on a fresh merge with the moved base branch. [How](docs/revalidate.md) |
 | `setup` | `aman-dhakar-191/sf-devops-kit/setup@v1` | Installs the pinned, cached CLI and logs in, for your own `sf` steps. |
 
 All inputs and outputs: [docs/inputs.md](docs/inputs.md). The ones you are most likely to set:

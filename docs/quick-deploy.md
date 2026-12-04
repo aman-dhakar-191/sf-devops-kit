@@ -19,6 +19,9 @@ The source folders (`packageDirectories` in `sfdx-project.json`, or `source-dir`
 
 This also covers a case that commit SHAs miss: GitHub can validate a pull request's merge commit built on an older base than the one the event reports. The fingerprint is taken from the code that was actually checked out and validated, so that validation is never reused for different code.
 
+To keep validations current when the base branch moves, so merges still quick deploy, see
+[Re-validate open pull requests](revalidate.md).
+
 ### When it can't be used
 
 - **Validations from an older kit** (comments without a fingerprint) are never quick deployed. The merge deploys the delta; validate again to quick deploy.

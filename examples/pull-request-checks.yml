@@ -13,6 +13,7 @@ on:
 permissions:
   contents: read
   pull-requests: write # for the results comments and the label lookup
+  statuses: write # for the sf-devops-kit/validate commit status
 
 jobs:
   # Every job reruns on a label change too. Skipping one would report it as passed and hide
@@ -64,6 +65,8 @@ jobs:
           auth-url: ${{ secrets.SFDX_AUTH_URL }}
           coverage-gate: true
           deletion-guard: true
+          # Also set by revalidate-open-prs.yml when main moves; make it a required check.
+          commit-status: sf-devops-kit/validate
       - name: Tell the team about failures
         if: failure()
         uses: aman-dhakar-191/sf-devops-kit@v1

@@ -259,22 +259,56 @@ unset KIT_DELTA_FROM
 # 13. Quick deploy on merge reuses the validation only when the merged source matches it.
 # A fake GitHub API serves the merged pull request and its validation comment.
 cat >"$T/github.js" <<'EOF'
+// State lives in files under $FAKE_GH, so the test can read and change it.
 const http = require('http');
 const fs = require('fs');
+const path = require('path');
+const dir = process.env.FAKE_GH;
+const read = (f, d) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); } catch { return d; } };
+const write = (f, text) => fs.writeFileSync(path.join(dir, f), text);
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url, 'http://x');
-  let body = [];
-  const pulls = url.pathname.match(/^\/repos\/o\/r\/commits\/([0-9a-f]+)\/pulls$/);
-  if (pulls) body = [{ number: 7, merged_at: '2026-12-04T00:00:00Z', merge_commit_sha: pulls[1] }];
-  else if (url.pathname === '/repos/o/r/issues/7/comments') {
-    body = [{ id: 1, user: { login: 'github-actions[bot]' }, body: fs.readFileSync(process.env.FAKE_COMMENT, 'utf8') }];
-  } else res.statusCode = 404;
-  res.setHeader('Content-Type', 'application/json');
-  res.end(JSON.stringify(body));
+  let raw = '';
+  req.on('data', (c) => (raw += c));
+  req.on('end', () => {
+    const p = new URL(req.url, 'http://x').pathname;
+    const pulls = JSON.parse(read('pulls.json', '[]'));
+    let body = {};
+    let m;
+    if ((m = p.match(/^\/repos\/o\/r\/commits\/([0-9a-f]+)\/pulls$/))) {
+      body = [{ number: Number(read('merged-pr', '7')), merged_at: '2026-12-04T00:00:00Z', merge_commit_sha: m[1] }];
+    } else if ((m = p.match(/^\/repos\/o\/r\/issues\/(\d+)\/comments$/))) {
+      if (req.method === 'POST') {
+        write(`comment-${m[1]}.md`, JSON.parse(raw).body);
+        body = { id: Number(m[1]), html_url: 'https://example.com/c' };
+      } else {
+        const c = read(`comment-${m[1]}.md`, null);
+        body = c === null ? [] : [{ id: Number(m[1]), user: { login: 'github-actions[bot]' }, body: c }];
+      }
+    } else if ((m = p.match(/^\/repos\/o\/r\/issues\/comments\/(\d+)$/))) {
+      write(`comment-${m[1]}.md`, JSON.parse(raw).body);
+      body = { id: Number(m[1]), html_url: 'https://example.com/c' };
+    } else if ((m = p.match(/^\/repos\/o\/r\/issues\/(\d+)\/labels$/))) {
+      body = (pulls.find((x) => x.number === Number(m[1])) || {}).labels || [];
+    } else if (p === '/repos/o/r/pulls') {
+      body = pulls;
+    } else if ((m = p.match(/^\/repos\/o\/r\/pulls\/(\d+)$/))) {
+      body = pulls.find((x) => x.number === Number(m[1]));
+      if (!body) { res.statusCode = 404; body = {}; }
+    } else if ((m = p.match(/^\/repos\/o\/r\/statuses\/([0-9a-f]+)$/))) {
+      const st = JSON.parse(raw);
+      fs.appendFileSync(path.join(dir, 'statuses.log'), `${m[1]} ${st.state} ${st.context} ${st.description}\n`);
+    } else {
+      res.statusCode = 404;
+    }
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(body));
+  });
 });
 server.listen(0, '127.0.0.1', () => fs.writeFileSync(process.env.FAKE_PORT_FILE, String(server.address().port)));
 EOF
-export FAKE_COMMENT="$T/comment.md" FAKE_PORT_FILE="$T/port"
+export FAKE_GH="$T/gh" FAKE_PORT_FILE="$T/port"
+mkdir -p "$FAKE_GH"
+export FAKE_COMMENT="$FAKE_GH/comment-7.md"
 node "$T/github.js" &
 GH_PID=$!
 trap 'kill $GH_PID 2>/dev/null || true; [[ -n "${KEEP:-}" ]] || rm -rf "$T"' EXIT
@@ -354,5 +388,74 @@ check "no fingerprint deploys the delta" grep -q '^project deploy start ' "$FAKE
 check "no fingerprint is not quick deployed" bash -c "! grep -q '^project deploy quick' '$FAKE_LOG'"
 check "no fingerprint reason" grep -q 'without a source fingerprint' "$T/qd-d.log"
 unset KIT_VALIDATION_ID
+
+# 14. revalidate: after main moves, open pull requests are validated again on a fresh merge.
+git init -q --bare "$T/origin.git"
+git remote add origin "$T/origin.git"
+# main moves: a new class and an edit to FooTest.
+git checkout -q --detach "$M0"
+apex Baz 'public class Baz { }'
+apex FooTest '@isTest private class FooTest { @isTest static void t() { new Foo(); } } // main'
+git add -A force-app && git commit -qm 'main moves'
+NEW_BASE="$(git rev-parse HEAD)"
+# A pull request that edits the same FooTest line, so it conflicts with the new main.
+git checkout -q -b conflict "$M0"
+apex FooTest '@isTest private class FooTest { @isTest static void t() { new Foo(); } } // pr'
+git commit -qam 'conflicting change'
+CONFLICT="$(git rev-parse HEAD)"
+git -c push.negotiate=false push -q origin "feature:refs/pull/21/head" "conflict:refs/pull/22/head"
+pull() { # pull NUMBER HEAD_SHA UPDATED_DAY [DRAFT] [HEAD_REPO]
+  printf '{"number":%s,"state":"open","draft":%s,"updated_at":"2026-12-0%sT00:00:00Z","base":{"ref":"main","sha":"%s"},"head":{"sha":"%s","repo":{"full_name":"%s"}},"labels":[]}' \
+    "$1" "${4:-false}" "$3" "$M0" "$2" "${5:-o/r}"
+}
+printf '[%s,%s,%s,%s]' "$(pull 21 "$FEATURE" 4)" "$(pull 22 "$CONFLICT" 3)" "$(pull 23 "$FEATURE" 2 false someone/r)" "$(pull 24 "$FEATURE" 1 true)" >"$FAKE_GH/pulls.json"
+git checkout -q --detach "$NEW_BASE"
+
+revalidate_env() {
+  common_env
+  export GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main GITHUB_EVENT_PATH="$T/push.json" GITHUB_STEP_SUMMARY="$T/revalidated.md"
+  export KIT_PR_COMMENT=true KIT_COMMIT_STATUS=sf-devops-kit/validate
+  : >"$GITHUB_STEP_SUMMARY"
+  : >"$FAKE_GH/statuses.log"
+}
+
+# a. open-prs lists only the pull request that can be validated again.
+revalidate_env
+bash "$ROOT/scripts/open-prs.sh" >"$T/open-prs.log" 2>&1 || { cat "$T/open-prs.log"; exit 1; }
+check "open-prs lists the pull requests to try" grep -qx 'pull-requests=\[21,22\]' "$GITHUB_OUTPUT"
+check "open-prs skips the fork and the draft" grep -qx 'skipped=23,24' "$GITHUB_OUTPUT"
+check "open-prs says why it skips the fork" grep -q 'Skipping pull request #23: it comes from a fork' "$T/open-prs.log"
+
+# b. revalidate validates the clean one, skips the conflict, and reports both on the pull requests.
+revalidate_env
+export FAKE_RESULT="$T/ok.json" FAKE_RC=0
+bash "$ROOT/scripts/revalidate.sh" >"$T/reval.log" 2>&1 || { cat "$T/reval.log"; exit 1; }
+check "revalidate runs one validation" test "$(grep -c '^project deploy validate ' "$FAKE_LOG")" -eq 1
+check "revalidate validates only the pull request's change" grep -q -- '--test-level RunSpecifiedTests --tests FooTest' "$FAKE_LOG"
+check "revalidate outputs" grep -qx 'revalidated=21' "$GITHUB_OUTPUT"
+check "revalidate skips the conflict, fork and draft" grep -qx 'skipped=23,24,22' "$GITHUB_OUTPUT"
+check "pending status on the head" grep -q "^$FEATURE pending sf-devops-kit/validate Validating against main" "$FAKE_GH/statuses.log"
+check "success status on the head" grep -q "^$FEATURE success sf-devops-kit/validate Validated against main ($(git rev-parse --short=7 "$NEW_BASE"))" "$FAKE_GH/statuses.log"
+check "conflict gets a failing status" grep -q "^$CONFLICT failure sf-devops-kit/validate Conflicts with main" "$FAKE_GH/statuses.log"
+check "the comment says why it ran" grep -q 'Validated again because main moved' "$FAKE_GH/comment-21.md"
+check "the comment has the fingerprint" grep -q '"source":{"from":"[0-9a-f]\{40\}","to":"[0-9a-f]\{40\}"}' "$FAKE_GH/comment-21.md"
+check "worktrees are cleaned up" test "$(git worktree list | wc -l)" -eq 1
+
+# c. Merging it as GitHub would then quick deploys the re-validation.
+echo 21 >"$FAKE_GH/merged-pr"
+merge_onto "$NEW_BASE"
+unset KIT_COMMIT_STATUS
+deploy_auto "$T/qd-reval.log" || { cat "$T/qd-reval.log"; exit 1; }
+check "the re-validation is quick deployed after the merge" grep -q '^project deploy quick --job-id 0Af000000000009AAA' "$FAKE_LOG"
+git checkout -q --detach "$NEW_BASE"
+
+# d. A failed re-validation fails the run and the status.
+revalidate_env
+export KIT_PULL_REQUEST=21 FAKE_RESULT="$T/fail.json" FAKE_RC=1
+if bash "$ROOT/scripts/revalidate.sh" >"$T/reval2.log" 2>&1; then cat "$T/reval2.log"; echo "not ok - a failed re-validation should fail"; exit 1; fi
+check "failed output" grep -qx 'failed=21' "$GITHUB_OUTPUT"
+check "failed status on the head" grep -q "^$FEATURE failure sf-devops-kit/validate Validation against main" "$FAKE_GH/statuses.log"
+unset KIT_PULL_REQUEST KIT_COMMIT_STATUS
+export FAKE_RESULT="$T/ok.json" FAKE_RC=0
 
 echo "# $pass checks passed"
