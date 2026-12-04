@@ -50,7 +50,7 @@ The root action takes every input plus `command`. Each folder action takes the i
 | `github-token` | `${{ github.token }}` | validate, deploy, scan, lwc-test | Token for the pull request comment and lookups. |
 | `slack-webhook-url` |  | notify | For notify: Slack incoming webhook URL. Store it in a secret. |
 | `teams-webhook-url` |  | notify | For notify: Microsoft Teams webhook URL (a Workflows "post to a channel when a webhook request is received" URL). Store it in a secret. |
-| `notify-status` |  | notify | For notify: the result to report, such as `${{ job.status }}` or a status output (Succeeded, Failed). |
+| `notify-status` |  | notify | For notify: the result to report, such as the job status (job.status in a workflow expression) or a status output (Succeeded, Failed). |
 | `notify-title` |  | notify | For notify: headline. Defaults to the workflow name and the result. |
 | `notify-message` |  | notify | For notify: extra text, one fact per line as `Label: value`. |
 

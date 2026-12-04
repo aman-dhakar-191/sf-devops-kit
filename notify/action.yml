@@ -12,7 +12,7 @@ inputs:
     required: false
     default: ''
   notify-status:
-    description: 'For notify: the result to report, such as `${{ job.status }}` or a status output (Succeeded, Failed).'
+    description: 'For notify: the result to report, such as the job status (job.status in a workflow expression) or a status output (Succeeded, Failed).'
     required: false
     default: ''
   notify-title:
