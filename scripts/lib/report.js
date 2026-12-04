@@ -152,12 +152,15 @@ function planBlock(packageTypes, destructiveTypes, plan, destructiveMode) {
 
 /**
  * ctx: { kind, packageTypes, destructiveTypes, destructiveMode, selection, coverageThreshold,
- *        quickDeployable, meta, sha, runUrl, note, noChanges }
+ *        quickDeployable, meta, against, sha, runUrl, note, noChanges }
  */
 function renderReport(out, ctx = {}) {
   const kind = ctx.kind || 'validation';
   const marker = `<!-- ${MARKER_PREFIX}:${ctx.markerKind || (kind === 'validation' ? 'validate' : 'deploy')} -->`;
-  const metaLine = ctx.meta ? `<!-- ${MARKER_PREFIX}:meta ${JSON.stringify(ctx.meta)} -->` : '';
+  const metaLine = [
+    ctx.meta ? `<!-- ${MARKER_PREFIX}:meta ${JSON.stringify(ctx.meta)} -->` : '',
+    ctx.against ? `<!-- ${MARKER_PREFIX}:against ${JSON.stringify(ctx.against)} -->` : '',
+  ].filter(Boolean).join('\n');
   const footer = [];
   if (ctx.sha) footer.push(`Commit \`${String(ctx.sha).slice(0, 7)}\``);
   if (ctx.runUrl) footer.push(`[Workflow run](${ctx.runUrl})`);

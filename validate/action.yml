@@ -111,6 +111,10 @@ inputs:
     description: 'Put errors, test failures and findings on the changed lines of the pull request diff.'
     required: false
     default: 'true'
+  commit-status:
+    description: 'Name of a commit status to set on the pull request''s head commit with the validation result, such as sf-devops-kit/validate. Use the same name for validate and revalidate and make it a required check, so a re-validation updates it. Needs `statuses: write`. Empty sets none.'
+    required: false
+    default: ''
   pr-comment:
     description: 'Post the results as a pull request comment (updated in place on each run).'
     required: false
@@ -227,6 +231,7 @@ runs:
         KIT_API_VERSION: ${{ inputs.api-version }}
         KIT_IGNORE_WARNINGS: ${{ inputs.ignore-warnings }}
         KIT_ANNOTATIONS: ${{ inputs.annotations }}
+        KIT_COMMIT_STATUS: ${{ inputs.commit-status }}
         KIT_PR_COMMENT: ${{ inputs.pr-comment }}
         KIT_COMMENT_AUTHOR: ${{ inputs.comment-author }}
         KIT_GITHUB_TOKEN: ${{ inputs.github-token }}

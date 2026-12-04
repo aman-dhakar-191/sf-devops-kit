@@ -11,17 +11,23 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 
 // Every command, in the order the docs list them.
-const COMMANDS = ['setup', 'validate', 'deploy', 'scan', 'apex-test', 'lwc-test', 'notify'];
+const COMMANDS = ['setup', 'validate', 'deploy', 'scan', 'apex-test', 'lwc-test', 'notify', 'open-prs', 'revalidate'];
 // How each command uses the shared setup step: `login` installs the CLI and logs in,
 // `cli` only installs the CLI (plus the Code Analyzer plugin for scan), `none` skips it.
-const SETUP = { setup: 'login', validate: 'login', deploy: 'login', 'apex-test': 'login', scan: 'cli', 'lwc-test': 'none', notify: 'none' };
+const SETUP = {
+  setup: 'login', validate: 'login', deploy: 'login', 'apex-test': 'login', revalidate: 'login',
+  scan: 'cli', 'lwc-test': 'none', notify: 'none', 'open-prs': 'none',
+};
 const ORG = COMMANDS.filter((c) => SETUP[c] === 'login');
 const CLI = COMMANDS.filter((c) => SETUP[c] !== 'none');
 const RUN = ['validate', 'deploy'];
+// validate, and revalidate, which runs validate for each pull request.
+const VAL = ['validate', 'revalidate'];
 const TESTS = ['validate', 'deploy', 'apex-test'];
 const CHANGES = ['validate', 'deploy', 'scan', 'apex-test', 'lwc-test'];
-const PR = ['validate', 'deploy', 'scan', 'lwc-test'];
-const PROJECT = COMMANDS.filter((c) => c !== 'setup' && c !== 'notify');
+const PR = ['validate', 'deploy', 'scan', 'lwc-test', 'revalidate'];
+const REVAL = ['open-prs', 'revalidate'];
+const PROJECT = COMMANDS.filter((c) => !['setup', 'notify', 'open-prs'].includes(c));
 
 // name, description, default, commands, env (env var; null: used only in YAML),
 // setup (true: read by the setup step rather than the command's own step)
@@ -40,21 +46,21 @@ const INPUTS = [
   I('cache', 'Cache the installed CLI and plugins between runs.', 'true', CLI, null),
   I('working-directory', 'Folder that holds sfdx-project.json, relative to the repository root.', '.', PROJECT, 'KIT_WORKING_DIRECTORY'),
   I('source-dir', 'Source folders to look at, comma separated. Defaults to the packageDirectories in sfdx-project.json.', '', PROJECT, 'KIT_SOURCE_DIR'),
-  I('delta', 'Work only on what changed. Set to false to deploy everything in source-dir (validate, deploy) or run every Jest test (lwc-test).', 'true', ['validate', 'deploy', 'apex-test', 'lwc-test'], 'KIT_DELTA'),
+  I('delta', 'Work only on what changed. Set to false to deploy everything in source-dir (validate, deploy) or run every Jest test (lwc-test).', 'true', ['validate', 'deploy', 'apex-test', 'lwc-test', 'revalidate'], 'KIT_DELTA'),
   I('delta-from', 'Commit the change starts from. `auto` uses the pull request base, or the commit before the push.', 'auto', CHANGES, 'KIT_DELTA_FROM'),
   I('delta-to', 'Commit the change ends at.', 'HEAD', CHANGES, 'KIT_DELTA_TO'),
-  I('ignore-file', 'File listing paths sfdx-git-delta should ignore (same format as .forceignore).', '', ['validate', 'deploy', 'apex-test'], 'KIT_IGNORE_FILE'),
-  I('destructive-changes', 'What to do with deleted metadata: `post` deletes after the deploy, `pre` before it, `none` never deletes.', 'post', RUN, 'KIT_DESTRUCTIVE_CHANGES'),
-  I('test-level', '`smart` picks the tests for the changed Apex. Or a Salesforce test level: RunSpecifiedTests, RunLocalTests, RunAllTestsInOrg, RunRelevantTests (beta, validate and deploy only), NoTestRun.', 'smart', TESTS, 'KIT_TEST_LEVEL'),
-  I('tests', 'Test classes to run, comma separated. Required for RunSpecifiedTests; with `smart` they are added to the picked tests.', '', TESTS, 'KIT_TESTS'),
-  I('test-fallback', 'With `smart`, what to run when a changed class has no test found: RunLocalTests, RunAllTestsInOrg, or `fail` to stop.', 'RunLocalTests', TESTS, 'KIT_TEST_FALLBACK'),
-  I('coverage-threshold', 'Coverage percent under which a class is flagged in the report (and fails the run with coverage-gate).', '75', TESTS, 'KIT_COVERAGE_THRESHOLD'),
-  I('coverage-gate', 'For validate: fail when a changed Apex class or trigger is under coverage-threshold.', 'false', ['validate'], 'KIT_COVERAGE_GATE'),
-  I('deletion-guard', 'For validate: fail while the pull request deletes metadata and does not have the allow-deletions-label label.', 'false', ['validate'], 'KIT_DELETION_GUARD'),
-  I('allow-deletions-label', 'For validate: pull request label that approves deletions when deletion-guard is on.', 'allow-deletions', ['validate'], 'KIT_ALLOW_DELETIONS_LABEL'),
-  I('wait', 'Minutes to wait for Salesforce to finish.', '60', TESTS, 'KIT_WAIT'),
-  I('api-version', 'Metadata API version override, such as 62.0.', '', ['validate', 'deploy', 'apex-test'], 'KIT_API_VERSION'),
-  I('ignore-warnings', 'Let the deploy succeed when Salesforce reports warnings.', 'false', RUN, 'KIT_IGNORE_WARNINGS'),
+  I('ignore-file', 'File listing paths sfdx-git-delta should ignore (same format as .forceignore).', '', ['validate', 'deploy', 'apex-test', 'revalidate'], 'KIT_IGNORE_FILE'),
+  I('destructive-changes', 'What to do with deleted metadata: `post` deletes after the deploy, `pre` before it, `none` never deletes.', 'post', [...RUN, 'revalidate'], 'KIT_DESTRUCTIVE_CHANGES'),
+  I('test-level', '`smart` picks the tests for the changed Apex. Or a Salesforce test level: RunSpecifiedTests, RunLocalTests, RunAllTestsInOrg, RunRelevantTests (beta, validate and deploy only), NoTestRun.', 'smart', [...TESTS, 'revalidate'], 'KIT_TEST_LEVEL'),
+  I('tests', 'Test classes to run, comma separated. Required for RunSpecifiedTests; with `smart` they are added to the picked tests.', '', [...TESTS, 'revalidate'], 'KIT_TESTS'),
+  I('test-fallback', 'With `smart`, what to run when a changed class has no test found: RunLocalTests, RunAllTestsInOrg, or `fail` to stop.', 'RunLocalTests', [...TESTS, 'revalidate'], 'KIT_TEST_FALLBACK'),
+  I('coverage-threshold', 'Coverage percent under which a class is flagged in the report (and fails the run with coverage-gate).', '75', [...TESTS, 'revalidate'], 'KIT_COVERAGE_THRESHOLD'),
+  I('coverage-gate', 'For validate: fail when a changed Apex class or trigger is under coverage-threshold.', 'false', VAL, 'KIT_COVERAGE_GATE'),
+  I('deletion-guard', 'For validate: fail while the pull request deletes metadata and does not have the allow-deletions-label label.', 'false', VAL, 'KIT_DELETION_GUARD'),
+  I('allow-deletions-label', 'For validate: pull request label that approves deletions when deletion-guard is on.', 'allow-deletions', VAL, 'KIT_ALLOW_DELETIONS_LABEL'),
+  I('wait', 'Minutes to wait for Salesforce to finish.', '60', [...TESTS, 'revalidate'], 'KIT_WAIT'),
+  I('api-version', 'Metadata API version override, such as 62.0.', '', ['validate', 'deploy', 'apex-test', 'revalidate'], 'KIT_API_VERSION'),
+  I('ignore-warnings', 'Let the deploy succeed when Salesforce reports warnings.', 'false', [...RUN, 'revalidate'], 'KIT_IGNORE_WARNINGS'),
   I('validation-id', "For deploy: `auto` quick deploys the merged pull request's validation when the merged source is exactly what was validated; a job ID (0Af...) quick deploys that validation without checks; `none` always deploys the delta.", 'auto', ['deploy'], 'KIT_VALIDATION_ID'),
   I('quick-deploy-fallback', "For deploy: when the merged pull request's validation no longer matches the merged source, or the quick deploy fails, deploy the delta instead of failing.", 'true', ['deploy'], 'KIT_QUICK_DEPLOY_FALLBACK'),
   I('dry-run', 'For deploy: check the deploy and run tests, but save nothing to the org.', 'false', ['deploy'], 'KIT_DRY_RUN'),
@@ -64,9 +70,14 @@ const INPUTS = [
   I('scan-config', 'For scan: path to a code-analyzer.yml, relative to working-directory. One in working-directory is used automatically.', '', ['scan'], 'KIT_SCAN_CONFIG'),
   I('install-dependencies', 'For lwc-test: run `npm ci` (or `npm install`) when node_modules is missing.', 'true', ['lwc-test'], 'KIT_INSTALL_DEPENDENCIES'),
   I('annotations', 'Put errors, test failures and findings on the changed lines of the pull request diff.', 'true', [...CHANGES], 'KIT_ANNOTATIONS'),
+  I('commit-status', "Name of a commit status to set on the pull request's head commit with the validation result, such as sf-devops-kit/validate. Use the same name for validate and revalidate and make it a required check, so a re-validation updates it. Needs `statuses: write`. Empty sets none.", '', VAL, 'KIT_COMMIT_STATUS'),
+  I('base-branch', 'For open-prs and revalidate: the branch whose open pull requests to re-validate. Defaults to the branch that was pushed.', '', REVAL, 'KIT_BASE_BRANCH'),
+  I('pull-request', 'For revalidate: the pull request number to re-validate. Empty re-validates every open pull request into base-branch, up to max-pull-requests.', '', ['revalidate'], 'KIT_PULL_REQUEST'),
+  I('max-pull-requests', 'For open-prs and revalidate: the most pull requests one run re-validates, most recently updated first. Each costs one validation in the org.', '10', REVAL, 'KIT_MAX_PULL_REQUESTS'),
+  I('include-drafts', 'For open-prs and revalidate: re-validate draft pull requests too.', 'false', REVAL, 'KIT_INCLUDE_DRAFTS'),
   I('pr-comment', 'Post the results as a pull request comment (updated in place on each run).', 'true', PR, 'KIT_PR_COMMENT'),
   I('comment-author', 'Login whose sf-devops-kit comments are trusted and updated. Change it only if you pass a personal token as github-token.', 'github-actions[bot]', PR, 'KIT_COMMENT_AUTHOR'),
-  I('github-token', 'Token for the pull request comment and lookups.', '${{ github.token }}', PR, 'KIT_GITHUB_TOKEN'),
+  I('github-token', 'Token for the pull request comment and lookups.', '${{ github.token }}', [...PR, 'open-prs'], 'KIT_GITHUB_TOKEN'),
   I('slack-webhook-url', 'For notify: Slack incoming webhook URL. Store it in a secret.', '', ['notify'], 'KIT_SLACK_WEBHOOK_URL'),
   I('teams-webhook-url', 'For notify: Microsoft Teams webhook URL (a Workflows "post to a channel when a webhook request is received" URL). Store it in a secret.', '', ['notify'], 'KIT_TEAMS_WEBHOOK_URL'),
   I('notify-status', 'For notify: the result to report, such as the job status (job.status in a workflow expression) or a status output (Succeeded, Failed).', '', ['notify'], 'KIT_NOTIFY_STATUS'),
@@ -83,6 +94,11 @@ const OUTPUTS = [
   O('status', 'Result: Succeeded, Failed, Canceled, or NoChanges.', CHANGES),
   O('deploy-type', 'What ran: validation, deploy, dry-run, quick-deploy, or none.', RUN),
   O('quick-deployable', 'true when the validation can be quick deployed.', ['validate']),
+  O('pull-requests', 'For open-prs: JSON array of the pull request numbers to re-validate, for a matrix.', ['open-prs']),
+  O('count', 'For open-prs: how many pull requests to re-validate.', ['open-prs']),
+  O('revalidated', 'For revalidate: pull requests validated again, comma separated.', ['revalidate']),
+  O('failed', 'For revalidate: pull requests whose validation failed, comma separated.', ['revalidate']),
+  O('skipped', 'Pull requests left out (draft, fork, conflict, over the limit), comma separated.', REVAL),
   O('has-changes', 'true when the change has anything to deploy, delete, scan or test.', CHANGES),
   O('components-deleted', 'Number of components the change deletes.', RUN),
   O('deletions-blocked', 'true when deletion-guard stopped the run.', ['validate']),
@@ -108,12 +124,14 @@ const META = {
   'apex-test': ['SF DevOps Kit - Apex Test', 'Run Apex tests in an org without deploying, with coverage and a JUnit report.'],
   'lwc-test': ['SF DevOps Kit - LWC Test', 'Run Jest tests for the Lightning web components a pull request changes. Needs no org.'],
   notify: ['SF DevOps Kit - Notify', 'Post a result to Slack or Microsoft Teams.'],
+  'open-prs': ['SF DevOps Kit - Open PRs', 'List the open pull requests into a branch that need validating again after it moved. Needs no org.'],
+  revalidate: ['SF DevOps Kit - Revalidate', 'Validate open pull requests again against their base branch after it moves, so their checks and quick deploy stay current.'],
 };
 
 const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
 const HEADER = '# Generated by tools/generate-actions.js. Edit the list there, then run `npm run generate`.';
 const stepId = (c) => c.replace(/-/g, '_');
-const title = (c) => c.split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+const title = (c) => c.split('-').map((w) => (w === 'prs' ? 'PRs' : w[0].toUpperCase() + w.slice(1))).join(' ');
 
 function actionYml(kind) {
   const root = kind === 'root';

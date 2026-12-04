@@ -70,3 +70,10 @@ can't be merged.
 
 A validation that passes the coverage gate is quick deployable as before. One blocked by the
 deletion guard is not offered for quick deploy: approving the deletions needs a new run anyway.
+
+## Commit status (`commit-status: <name>`)
+
+Sets a commit status with that name on the pull request's head commit: pending while it runs,
+then success or failure. Needs `permissions: statuses: write`. Use it with
+[revalidate](revalidate.md), which sets the same status after the base branch moves, and make
+it a required check.

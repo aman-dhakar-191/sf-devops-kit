@@ -11,6 +11,10 @@
 //   node kit.js find-validation --sha SHA --source-to HASH --source-from HASH
 //   node kit.js plan --name-status FILE --out plan.json
 //   node kit.js pr-has-label --pr 12 --label allow-deletions
+//   node kit.js open-prs --base main
+//   node kit.js pr-event --pr 12 --base main --base-sha SHA --out event.json
+//   node kit.js commit-status --sha SHA --state success --description TEXT
+//   node kit.js superseded --pr 12 --head SHA --base SHA
 //   node kit.js scan-report | apex-test-report | lwc-test-report | notify   (see the scripts)
 const fs = require('fs');
 const { readManifest, countMembers } = require('./lib/manifest');
@@ -72,6 +76,23 @@ function setOutputs(summary, kind) {
   for (const l of lines) console.log(`[sf-devops-kit] output ${l}`);
 }
 
+/** How `other` relates to `ours`: 'newer' when ours is an ancestor of it, 'older', 'same' or 'unknown'. */
+async function baseRelation(client, repo, ours, other) {
+  if (ours === other) return 'same';
+  const { spawnSync } = require('child_process');
+  const isAncestor = (a, b) => spawnSync('git', ['merge-base', '--is-ancestor', a, b]).status;
+  const fwd = isAncestor(ours, other);
+  if (fwd === 0) return 'newer';
+  if (fwd === 1) return isAncestor(other, ours) === 0 ? 'older' : 'unknown';
+  // One of the commits is not in this clone; ask GitHub.
+  try {
+    const cmp = await client.request('GET', `/repos/${repo}/compare/${ours}...${other}`);
+    return { ahead: 'newer', behind: 'older', identical: 'same' }[cmp && cmp.status] || 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   const a = args(rest);
@@ -123,6 +144,7 @@ async function main() {
         coverageThreshold: process.env.KIT_COVERAGE_THRESHOLD,
         quickDeployable: a['quick-deployable'] === 'true',
         meta: a.meta ? JSON.parse(a.meta) : null,
+        against: a.against ? JSON.parse(a.against) : null,
         note: a.note,
         noChanges: a['no-changes'] === true || a['no-changes'] === 'true',
         markerKind: a['marker-kind'],
@@ -193,6 +215,64 @@ async function main() {
       return require('./lib/lwc-test').main(a);
     case 'notify':
       return require('./lib/notify').main(a);
+    case 'open-prs': {
+      const { selectPullRequests, parseMax } = require('./lib/revalidate');
+      const repo = process.env.GITHUB_REPOSITORY;
+      const base = a.base;
+      const prs = await gh.client().paginate(`/repos/${repo}/pulls?state=open&base=${encodeURIComponent(base)}`);
+      const res = selectPullRequests(prs, {
+        repo, base, drafts: ['true', 'yes', '1'].includes(String(process.env.KIT_INCLUDE_DRAFTS || '').toLowerCase()),
+        max: parseMax(process.env.KIT_MAX_PULL_REQUESTS),
+      });
+      process.stdout.write(JSON.stringify(res));
+      return;
+    }
+    case 'pr-event': {
+      // Prints { ok, reason, headSha } and, when ok, writes the event for validate to a.out.
+      const { skipReason, pullRequestEvent } = require('./lib/revalidate');
+      const repo = process.env.GITHUB_REPOSITORY;
+      const pr = await gh.client().request('GET', `/repos/${repo}/pulls/${a.pr}`);
+      const reason = skipReason(pr, {
+        repo, base: a.base, drafts: ['true', 'yes', '1'].includes(String(process.env.KIT_INCLUDE_DRAFTS || '').toLowerCase()),
+      });
+      if (!reason) fs.writeFileSync(a.out, JSON.stringify(pullRequestEvent(pr, a['base-sha'])));
+      process.stdout.write(JSON.stringify({ ok: !reason, reason, headSha: pr.head && pr.head.sha }));
+      return;
+    }
+    case 'commit-status': {
+      const repo = process.env.GITHUB_REPOSITORY;
+      const runUrl = process.env.GITHUB_RUN_ID
+        ? `${process.env.GITHUB_SERVER_URL}/${repo}/actions/runs/${process.env.GITHUB_RUN_ID}`
+        : undefined;
+      await gh.client().request('POST', `/repos/${repo}/statuses/${a.sha}`, {
+        state: a.state,
+        context: process.env.KIT_COMMIT_STATUS,
+        description: String(a.description || '').slice(0, 140),
+        ...(runUrl ? { target_url: runUrl } : {}),
+      });
+      return;
+    }
+    case 'superseded': {
+      // Prints why this run's result is older than what the pull request shows, or nothing.
+      const { parseAgainst, supersededReason } = require('./lib/freshness');
+      const repo = process.env.GITHUB_REPOSITORY;
+      const client = gh.client();
+      let currentHead = '';
+      try {
+        const pr = await client.request('GET', `/repos/${repo}/pulls/${a.pr}`);
+        currentHead = (pr && pr.head && pr.head.sha) || '';
+      } catch (e) {
+        if (e.status !== 404) throw e;
+      }
+      const comment = await gh.findComment(client, repo, a.pr, 'validate', process.env.KIT_COMMENT_AUTHOR || '');
+      const recorded = comment ? parseAgainst(comment.body) : null;
+      let relation = 'unknown';
+      if (recorded && recorded.head === a.head && recorded.base !== a.base) {
+        relation = await baseRelation(client, repo, a.base, recorded.base);
+      }
+      process.stdout.write(supersededReason({ ours: { base: a.base, head: a.head }, currentHead, recorded, relation }));
+      return;
+    }
     case 'find-validation': {
       const client = gh.client();
       const res = await findValidation(client, {

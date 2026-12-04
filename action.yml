@@ -7,7 +7,7 @@ branding:
   color: 'blue'
 inputs:
   command:
-    description: 'What to run: setup, validate, deploy, scan, apex-test, lwc-test, notify.'
+    description: 'What to run: setup, validate, deploy, scan, apex-test, lwc-test, notify, open-prs, revalidate.'
     required: true
   auth-url:
     description: 'SFDX auth URL of the target org (`force://...`), from `sf org display --verbose`. Store it in a secret. Use this or the three JWT inputs.'
@@ -157,6 +157,26 @@ inputs:
     description: 'Put errors, test failures and findings on the changed lines of the pull request diff.'
     required: false
     default: 'true'
+  commit-status:
+    description: 'Name of a commit status to set on the pull request''s head commit with the validation result, such as sf-devops-kit/validate. Use the same name for validate and revalidate and make it a required check, so a re-validation updates it. Needs `statuses: write`. Empty sets none.'
+    required: false
+    default: ''
+  base-branch:
+    description: 'For open-prs and revalidate: the branch whose open pull requests to re-validate. Defaults to the branch that was pushed.'
+    required: false
+    default: ''
+  pull-request:
+    description: 'For revalidate: the pull request number to re-validate. Empty re-validates every open pull request into base-branch, up to max-pull-requests.'
+    required: false
+    default: ''
+  max-pull-requests:
+    description: 'For open-prs and revalidate: the most pull requests one run re-validates, most recently updated first. Each costs one validation in the org.'
+    required: false
+    default: '10'
+  include-drafts:
+    description: 'For open-prs and revalidate: re-validate draft pull requests too.'
+    required: false
+    default: 'false'
   pr-comment:
     description: 'Post the results as a pull request comment (updated in place on each run).'
     required: false
@@ -208,6 +228,21 @@ outputs:
   quick-deployable:
     description: 'true when the validation can be quick deployed.'
     value: ${{ steps.validate.outputs.quick-deployable }}
+  pull-requests:
+    description: 'For open-prs: JSON array of the pull request numbers to re-validate, for a matrix.'
+    value: ${{ steps.open_prs.outputs.pull-requests }}
+  count:
+    description: 'For open-prs: how many pull requests to re-validate.'
+    value: ${{ steps.open_prs.outputs.count }}
+  revalidated:
+    description: 'For revalidate: pull requests validated again, comma separated.'
+    value: ${{ steps.revalidate.outputs.revalidated }}
+  failed:
+    description: 'For revalidate: pull requests whose validation failed, comma separated.'
+    value: ${{ steps.revalidate.outputs.failed }}
+  skipped:
+    description: 'Pull requests left out (draft, fork, conflict, over the limit), comma separated.'
+    value: ${{ steps.open_prs.outputs.skipped || steps.revalidate.outputs.skipped }}
   has-changes:
     description: 'true when the change has anything to deploy, delete, scan or test.'
     value: ${{ steps.validate.outputs.has-changes || steps.deploy.outputs.has-changes || steps.scan.outputs.has-changes || steps.apex_test.outputs.has-changes || steps.lwc_test.outputs.has-changes }}
@@ -259,19 +294,19 @@ runs:
         KIT_COMMAND: ${{ inputs.command }}
       run: |
         case "$KIT_COMMAND" in
-          setup | validate | deploy | scan | apex-test | lwc-test | notify) ;;
-          *) echo "::error title=sf-devops-kit::command must be one of setup, validate, deploy, scan, apex-test, lwc-test, notify (got '$KIT_COMMAND')"; exit 1 ;;
+          setup | validate | deploy | scan | apex-test | lwc-test | notify | open-prs | revalidate) ;;
+          *) echo "::error title=sf-devops-kit::command must be one of setup, validate, deploy, scan, apex-test, lwc-test, notify, open-prs, revalidate (got '$KIT_COMMAND')"; exit 1 ;;
         esac
     - name: Restore cached Salesforce CLI
       id: cache
-      if: inputs.cache == 'true' && inputs.command != 'lwc-test' && inputs.command != 'notify'
+      if: inputs.cache == 'true' && inputs.command != 'lwc-test' && inputs.command != 'notify' && inputs.command != 'open-prs'
       uses: actions/cache/restore@v6
       with:
         path: ~/.sf-devops-kit/sf-${{ inputs.sf-cli-version }}-sgd-${{ inputs.sgd-version }}${{ inputs.command == 'scan' && format('-ca-{0}', inputs.code-analyzer-version) || '' }}
         key: sf-devops-kit-${{ runner.os }}-${{ runner.arch }}-sf-${{ inputs.sf-cli-version }}-sgd-${{ inputs.sgd-version }}${{ inputs.command == 'scan' && format('-ca-{0}', inputs.code-analyzer-version) || '' }}
     - name: Set up Salesforce CLI and log in
       id: setup
-      if: inputs.command != 'lwc-test' && inputs.command != 'notify'
+      if: inputs.command != 'lwc-test' && inputs.command != 'notify' && inputs.command != 'open-prs'
       shell: bash
       env:
         KIT_AUTH_URL: ${{ inputs.auth-url }}
@@ -286,7 +321,7 @@ runs:
         KIT_CODE_ANALYZER_VERSION: ${{ inputs.command == 'scan' && inputs.code-analyzer-version || 'none' }}
       run: bash "${{ github.action_path }}/scripts/setup.sh"
     - name: Save Salesforce CLI to cache
-      if: inputs.cache == 'true' && inputs.command != 'lwc-test' && inputs.command != 'notify' && steps.cache.outputs.cache-hit != 'true'
+      if: inputs.cache == 'true' && inputs.command != 'lwc-test' && inputs.command != 'notify' && inputs.command != 'open-prs' && steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       continue-on-error: true
       with:
@@ -315,6 +350,7 @@ runs:
         KIT_API_VERSION: ${{ inputs.api-version }}
         KIT_IGNORE_WARNINGS: ${{ inputs.ignore-warnings }}
         KIT_ANNOTATIONS: ${{ inputs.annotations }}
+        KIT_COMMIT_STATUS: ${{ inputs.commit-status }}
         KIT_PR_COMMENT: ${{ inputs.pr-comment }}
         KIT_COMMENT_AUTHOR: ${{ inputs.comment-author }}
         KIT_GITHUB_TOKEN: ${{ inputs.github-token }}
@@ -410,3 +446,42 @@ runs:
         KIT_NOTIFY_TITLE: ${{ inputs.notify-title }}
         KIT_NOTIFY_MESSAGE: ${{ inputs.notify-message }}
       run: bash "${{ github.action_path }}/scripts/notify.sh"
+    - name: Open PRs
+      id: open_prs
+      if: inputs.command == 'open-prs'
+      shell: bash
+      env:
+        KIT_BASE_BRANCH: ${{ inputs.base-branch }}
+        KIT_MAX_PULL_REQUESTS: ${{ inputs.max-pull-requests }}
+        KIT_INCLUDE_DRAFTS: ${{ inputs.include-drafts }}
+        KIT_GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: bash "${{ github.action_path }}/scripts/open-prs.sh"
+    - name: Revalidate
+      id: revalidate
+      if: inputs.command == 'revalidate'
+      shell: bash
+      env:
+        KIT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        KIT_SOURCE_DIR: ${{ inputs.source-dir }}
+        KIT_DELTA: ${{ inputs.delta }}
+        KIT_IGNORE_FILE: ${{ inputs.ignore-file }}
+        KIT_DESTRUCTIVE_CHANGES: ${{ inputs.destructive-changes }}
+        KIT_TEST_LEVEL: ${{ inputs.test-level }}
+        KIT_TESTS: ${{ inputs.tests }}
+        KIT_TEST_FALLBACK: ${{ inputs.test-fallback }}
+        KIT_COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
+        KIT_COVERAGE_GATE: ${{ inputs.coverage-gate }}
+        KIT_DELETION_GUARD: ${{ inputs.deletion-guard }}
+        KIT_ALLOW_DELETIONS_LABEL: ${{ inputs.allow-deletions-label }}
+        KIT_WAIT: ${{ inputs.wait }}
+        KIT_API_VERSION: ${{ inputs.api-version }}
+        KIT_IGNORE_WARNINGS: ${{ inputs.ignore-warnings }}
+        KIT_COMMIT_STATUS: ${{ inputs.commit-status }}
+        KIT_BASE_BRANCH: ${{ inputs.base-branch }}
+        KIT_PULL_REQUEST: ${{ inputs.pull-request }}
+        KIT_MAX_PULL_REQUESTS: ${{ inputs.max-pull-requests }}
+        KIT_INCLUDE_DRAFTS: ${{ inputs.include-drafts }}
+        KIT_PR_COMMENT: ${{ inputs.pr-comment }}
+        KIT_COMMENT_AUTHOR: ${{ inputs.comment-author }}
+        KIT_GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: bash "${{ github.action_path }}/scripts/revalidate.sh"

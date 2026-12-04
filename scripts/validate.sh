@@ -13,6 +13,64 @@ WORK="$(kit_workdir)"
 pr="$(kit_node event --field pull_request.number)"
 head_sha="$(kit_node event --field pull_request.head.sha)"
 base_sha="$(kit_node event --field pull_request.base.sha)"
+base_ref="$(kit_node event --field pull_request.base.ref)"
+# On a merge commit of the pull request (GitHub's, or the one revalidate makes), the base that
+# was really validated is its first parent: GitHub can build the merge before it updates the
+# base in the event.
+read -r _ parent1 parent2 _ < <(git rev-list --parents -n 1 HEAD 2>/dev/null) || true
+if [[ -n "${parent2:-}" && "$parent2" == "$head_sha" ]]; then base_sha="$parent1"; fi
+
+# A run that started against an older base can finish after a newer one (revalidate runs when
+# the base moves). Its result must not replace the newer one on the pull request.
+SUPERSEDED=""
+check_superseded() {
+  [[ -n "$pr" && -n "$head_sha" && -n "$base_sha" ]] || return 0
+  is_true "${KIT_PR_COMMENT:-true}" || [[ -n "${KIT_COMMIT_STATUS:-}" ]] || return 0
+  local why
+  why="$(kit_node superseded --pr "$pr" --head "$head_sha" --base "$base_sha")" || {
+    warn "Could not check for a newer validation on pull request #$pr; reporting this one."
+    return 0
+  }
+  if [[ -n "$why" ]]; then
+    SUPERSEDED="$why"
+    log "Not updating pull request #$pr's comment or status: $why."
+    export KIT_PR_COMMENT=false
+  fi
+}
+against_json() {
+  [[ -n "$head_sha" && -n "$base_sha" ]] || return 0
+  printf '{"base":"%s","head":"%s"}' "$base_sha" "$head_sha"
+}
+
+# commit-status: report the result on the pull request's head commit, so a required check
+# follows the newest validation, including one revalidate ran after the base branch moved.
+post_status() { # post_status STATE DESCRIPTION
+  [[ -n "${KIT_COMMIT_STATUS:-}" && -n "$head_sha" && -z "$SUPERSEDED" ]] || return 0
+  kit_node commit-status --sha "$head_sha" --state "$1" --description "$2" ||
+    warn "Could not set the ${KIT_COMMIT_STATUS} commit status. Give the job 'permissions: statuses: write'."
+}
+against="${base_ref:-the base}${base_sha:+ (${base_sha:0:7})}"
+finish_status() {
+  local rc=$?
+  # Check again at the end: a newer result may have landed while this one ran.
+  [[ -n "$SUPERSEDED" ]] || check_superseded
+  if [[ $rc -eq 0 ]]; then post_status success "Validated against $against"
+  else post_status failure "Validation against $against failed; see the run"
+  fi
+  exit "$rc"
+}
+check_superseded
+if [[ -n "$SUPERSEDED" ]]; then
+  # Validating again would cost org time for a result nobody sees.
+  log "Skipping this validation."
+  set_output deploy-type none
+  set_output quick-deployable false
+  exit 0
+fi
+if [[ -n "${KIT_COMMIT_STATUS:-}" ]]; then
+  post_status pending "Validating against $against"
+  trap finish_status EXIT
+fi
 
 compute_delta "$WORK"
 
@@ -37,7 +95,9 @@ fi
 if [[ $((PACKAGE_COUNT + DESTRUCTIVE_COUNT)) -eq 0 ]]; then
   log "Nothing to validate."
   echo '{"status":0,"result":{}}' >"$WORK/result.json"
-  publish_report validation "$WORK/result.json" validate "$pr" --no-changes true
+  check_superseded
+  against_meta="$(against_json)"
+  publish_report validation "$WORK/result.json" validate "$pr" --no-changes true ${against_meta:+--against "$against_meta"}
   set_output deploy-type none
   set_output quick-deployable false
   exit 0
@@ -88,7 +148,9 @@ else
   quick_deployable=false
 fi
 
-publish_report validation "$WORK/result.json" validate "$pr" \
+[[ -n "$SUPERSEDED" ]] || check_superseded
+against_meta="$(against_json)"
+publish_report validation "$WORK/result.json" validate "$pr" ${KIT_REPORT_NOTE:+--note "$KIT_REPORT_NOTE"} ${against_meta:+--against "$against_meta"} \
   --quick-deployable "$quick_deployable" ${meta:+--meta "$meta"} ${SELECTION_JSON:+--selection "$SELECTION_JSON"} \
   ${guard:+--guard "$guard"} --coverage-gate "$(is_true "${KIT_COVERAGE_GATE:-false}" && echo true || echo false)"
 set_output deploy-type validation
