@@ -1,0 +1,32 @@
+# Copy to .github/workflows/validate-pull-request.yml in your Salesforce project.
+# Validates only what the pull request changes, runs the tests for the changed Apex,
+# and comments the result on the pull request.
+name: Validate pull request
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write # for the results comment
+
+concurrency:
+  # One validation per pull request at a time. Don't cancel: Salesforce keeps running
+  # a deploy even when the job is cancelled.
+  group: sf-validate-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the delta needs the base commit
+
+      - uses: aman-dhakar-191/sf-devops-kit@v1
+        with:
+          command: validate
+          # Validate against the org you deploy to, so the deploy job can quick deploy it.
+          auth-url: ${{ secrets.SFDX_AUTH_URL }}
