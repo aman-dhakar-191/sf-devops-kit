@@ -153,17 +153,39 @@ test('report: no changes', () => {
   assert.match(md, /nothing to deploy/);
 });
 
-test('checkValidation accepts only fresh validations of the merged head on an unchanged base', () => {
+test('checkValidation quick deploys only when the merged source is exactly what was validated', () => {
   const now = Date.parse('2026-12-05T00:00:00Z');
-  const meta = { jobId: '0Af000000000002AAA', quickDeployable: true, headSha: 'h1', baseSha: 'b1', validatedAt: '2026-12-04T00:00:00Z' };
-  const pr = { head: { sha: 'h1' } };
-  assert.deepEqual(checkValidation(meta, pr, 'b1', now), { ok: true, jobId: '0Af000000000002AAA' });
-  assert.equal(checkValidation(meta, { head: { sha: 'h2' } }, 'b1', now).ok, false);
-  assert.equal(checkValidation(meta, pr, 'b2', now).ok, false);
-  assert.equal(checkValidation({ ...meta, quickDeployable: false }, pr, 'b1', now).ok, false);
-  assert.equal(checkValidation({ ...meta, jobId: 'evil; rm -rf' }, pr, 'b1', now).ok, false);
-  assert.equal(checkValidation(meta, pr, 'b1', Date.parse('2026-12-20T00:00:00Z')).ok, false);
-  assert.equal(checkValidation(null, pr, 'b1', now).ok, false);
+  const meta = {
+    v: 2, jobId: '0Af000000000002AAA', quickDeployable: true, headSha: 'h1', baseSha: 'b1',
+    source: { from: 'base-src', to: 'merged-src' }, validatedAt: '2026-12-04T00:00:00Z',
+  };
+  const same = { from: 'base-src', to: 'merged-src' };
+  // Match: commits and base moves that leave the source alone don't matter.
+  assert.deepEqual(checkValidation(meta, same, now), { ok: true, jobId: '0Af000000000002AAA' });
+  // Mismatch: the merged code or the base it started from differs.
+  const merged = checkValidation(meta, { ...same, to: 'other' }, now);
+  assert.equal(merged.ok, false);
+  assert.equal(merged.stale, true);
+  assert.match(merged.reason, /merged source is not what was validated/);
+  const base = checkValidation(meta, { ...same, from: 'other' }, now);
+  assert.equal(base.stale, true);
+  assert.match(base.reason, /base branch's source changed/);
+  assert.match(checkValidation(meta, { to: 'merged-src', from: '' }, now).reason, /fetch-depth: 0/);
+  assert.match(checkValidation(meta, { to: '', from: 'base-src' }, now).reason, /could not be fingerprinted/);
+  // Delta off: the whole source was validated, so only the merged end counts.
+  assert.equal(checkValidation({ ...meta, source: { from: null, to: 'merged-src' } }, { to: 'merged-src', from: 'x' }, now).ok, true);
+  // Missing fingerprint (a validation from an older kit) never quick deploys.
+  const old = { ...meta, v: 1 };
+  delete old.source;
+  const legacy = checkValidation(old, same, now);
+  assert.equal(legacy.ok, false);
+  assert.equal(legacy.stale, true);
+  assert.match(legacy.reason, /without a source fingerprint/);
+  // The other checks still hold.
+  assert.equal(checkValidation({ ...meta, quickDeployable: false }, same, now).stale, false);
+  assert.equal(checkValidation({ ...meta, jobId: 'evil; rm -rf' }, same, now).ok, false);
+  assert.equal(checkValidation(meta, same, Date.parse('2026-12-20T00:00:00Z')).stale, true);
+  assert.equal(checkValidation(null, same, now).stale, false);
 });
 
 test('generated action.yml files and docs/inputs.md are up to date', () => {

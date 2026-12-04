@@ -70,12 +70,20 @@ endgroup
 meta=""
 if [[ $rc -eq 0 ]]; then
   job_id="$(kit_node json --file "$WORK/result.json" --field result.id)"
+  # The source fingerprint is what deploy checks before it reuses this validation.
+  source_json
+  if [[ "$quick_deployable" == "true" && -z "$SOURCE_JSON" ]]; then
+    warn "Could not fingerprint the validated source, so this validation will not be quick deployed."
+    quick_deployable=false
+  fi
   meta="$(node -e '
-    const [jobId, quick, headSha, baseSha, mergeSha] = process.argv.slice(1);
+    const [jobId, quick, headSha, baseSha, mergeSha, deltaFrom, deltaTo, source] = process.argv.slice(1);
     process.stdout.write(JSON.stringify({
-      v: 1, jobId, quickDeployable: quick === "true", headSha, baseSha, mergeSha,
+      v: 2, jobId, quickDeployable: quick === "true", headSha, baseSha, mergeSha,
+      deltaFrom: deltaFrom || null, deltaTo: deltaTo || null, source: source ? JSON.parse(source) : null,
       validatedAt: new Date().toISOString(),
-    }));' "$job_id" "$quick_deployable" "$head_sha" "$base_sha" "$(git rev-parse HEAD)")"
+    }));' "$job_id" "$quick_deployable" "$head_sha" "$base_sha" "$(git rev-parse HEAD)" \
+    "${DELTA_FROM:-}" "${DELTA_TO:-}" "${SOURCE_JSON:-}")"
 else
   quick_deployable=false
 fi

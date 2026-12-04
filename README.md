@@ -10,7 +10,7 @@ Lightning web components, and tell the team in Slack or Teams.
 | **Delta deploys** | Only the metadata the pull request changes is validated and deployed, and deleted files become destructive changes ([sfdx-git-delta](https://github.com/scolladon/sfdx-git-delta)). |
 | **Smart test selection** | Runs the tests for the changed Apex with `RunSpecifiedTests`, and falls back to `RunLocalTests` when it can't tell. [How](docs/smart-tests.md) |
 | **Pull request comment** | One comment per pull request, updated on each run, with status, component errors, test failures and coverage of the changed classes. |
-| **Quick deploy** | On merge, deploys the pull request's validation by job ID, with safety checks, and falls back to a delta deploy. [How](docs/quick-deploy.md) |
+| **Quick deploy** | On merge, deploys the pull request's validation by job ID only when the merged source is exactly what was validated, and otherwise deploys the delta. [How](docs/quick-deploy.md) |
 | **Pinned, cached CLI** | Exact Salesforce CLI and plugin versions, cached between runs, so a CLI release can't break the pipeline. |
 | **Auth URL or JWT** | Log in with an SFDX auth URL or a connected app certificate. [How](docs/authentication.md) |
 | **Annotations and deploy plan** | Errors, test failures and findings on the lines of the diff; the comment opens with what will be added, changed and deleted. [How](docs/pr-checks.md) |

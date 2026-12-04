@@ -19,21 +19,33 @@ is_true "${KIT_DRY_RUN:-false}" && dry_run=true
 validation="${KIT_VALIDATION_ID:-auto}"
 pr="$(kit_node event --field pull_request.number)"
 quick_id=""
+note="" # Why the run deployed the delta instead of quick deploying, for the report.
 
 if [[ "$dry_run" == true ]]; then
   log "dry-run is on, so quick deploy is skipped."
 elif [[ "$validation" == "auto" ]]; then
   if [[ "${GITHUB_EVENT_NAME:-}" == "push" ]]; then
+    # The validated package is only reused when the source it was built from and the source
+    # it produced match the base tip (first parent) and this commit exactly.
     parent="$(git rev-parse --verify --quiet HEAD^1 || true)"
     [[ -n "$parent" ]] || warn "HEAD has no parent in this checkout; use fetch-depth: 0 so the base commit can be checked."
-    found="$(kit_node find-validation --sha "$sha" --parent "$parent")" || found='{"ok":false,"reason":"the lookup failed"}'
+    source_to="$(source_fingerprint "$sha")" || source_to=""
+    source_from=""
+    [[ -n "$parent" ]] && { source_from="$(source_fingerprint "$parent")" || source_from=""; }
+    found="$(kit_node find-validation --sha "$sha" --source-to "$source_to" --source-from "$source_from")" ||
+      found='{"ok":false,"stale":false,"reason":"the lookup failed"}'
     printf '%s' "$found" >"$WORK/found.json"
     pr="$(kit_node json --file "$WORK/found.json" --field pr)"
     if [[ "$(kit_node json --file "$WORK/found.json" --field ok)" == "true" ]]; then
       quick_id="$(kit_node json --file "$WORK/found.json" --field jobId)"
-      log "Found validation $quick_id from pull request #$pr."
+      log "Found validation $quick_id from pull request #$pr, and it matches the merged source."
     else
-      log "No quick deploy: $(kit_node json --file "$WORK/found.json" --field reason). Deploying the delta instead."
+      reason="$(kit_node json --file "$WORK/found.json" --field reason)"
+      if [[ "$(kit_node json --file "$WORK/found.json" --field stale)" == "true" ]] && ! is_true "${KIT_QUICK_DEPLOY_FALLBACK:-true}"; then
+        die "No quick deploy: $reason. quick-deploy-fallback is false, so nothing was deployed. Validate again, or run deploy with validation-id: none to deploy the delta."
+      fi
+      log "No quick deploy: $reason. Deploying the delta instead."
+      note="No quick deploy: $reason. Deployed the delta instead."
     fi
   else
     log "validation-id auto only looks for validations on push events; deploying the delta."
@@ -67,6 +79,7 @@ if [[ -n "$quick_id" ]]; then
     die "Quick deploy failed: $reason"
   fi
   warn "Quick deploy failed ($reason). Falling back to a delta deploy."
+  note="Quick deploy failed, so the delta was deployed instead. The reason is in the workflow log."
 fi
 
 compute_delta "$WORK"
@@ -92,7 +105,7 @@ group "Deploy to Salesforce"
 run_sf "$WORK/result.json" "${cmd[@]}" || rc=$?
 endgroup
 
-publish_report "$kind" "$WORK/result.json" deploy "$pr" ${SELECTION_JSON:+--selection "$SELECTION_JSON"}
+publish_report "$kind" "$WORK/result.json" deploy "$pr" ${SELECTION_JSON:+--selection "$SELECTION_JSON"} ${note:+--note "$note"}
 set_output deploy-type "$kind"
 
 if [[ $rc -ne 0 ]]; then
