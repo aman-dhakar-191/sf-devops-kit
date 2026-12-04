@@ -16,6 +16,24 @@ base_sha="$(kit_node event --field pull_request.base.sha)"
 
 compute_delta "$WORK"
 
+# Deletion guard: deleting metadata needs a label on the pull request.
+guard=""
+deletions_blocked=false
+if is_true "${KIT_DELETION_GUARD:-false}" && [[ "$DESTRUCTIVE_COUNT" -gt 0 ]]; then
+  label="${KIT_ALLOW_DELETIONS_LABEL:-allow-deletions}"
+  if [[ -z "$pr" ]]; then
+    warn "deletion-guard checks pull request labels, and this run has no pull request, so it is skipped."
+  else
+    approved="$(kit_node pr-has-label --pr "$pr" --label "$label")" || approved=false
+    [[ "$approved" == "true" ]] || deletions_blocked=true
+    guard="$(node -e 'process.stdout.write(JSON.stringify({ count: Number(process.argv[1]), label: process.argv[2], blocked: process.argv[3] === "true" }))' \
+      "$DESTRUCTIVE_COUNT" "$label" "$deletions_blocked")"
+    if [[ "$deletions_blocked" == "true" ]]; then
+      log "This change deletes $DESTRUCTIVE_COUNT component(s) and the pull request has no '$label' label. Validating anyway so the comment shows them; the run fails at the end."
+    fi
+  fi
+fi
+
 if [[ $((PACKAGE_COUNT + DESTRUCTIVE_COUNT)) -eq 0 ]]; then
   log "Nothing to validate."
   echo '{"status":0,"result":{}}' >"$WORK/result.json"
@@ -46,6 +64,9 @@ group "Validate in Salesforce"
 run_sf "$WORK/result.json" "${cmd[@]}" || rc=$?
 endgroup
 
+# Blocked deletions are not offered for quick deploy: approving them means a new run anyway.
+[[ "$deletions_blocked" == "true" ]] && quick_deployable=false
+
 meta=""
 if [[ $rc -eq 0 ]]; then
   job_id="$(kit_node json --file "$WORK/result.json" --field result.id)"
@@ -60,11 +81,23 @@ else
 fi
 
 publish_report validation "$WORK/result.json" validate "$pr" \
-  --quick-deployable "$quick_deployable" ${meta:+--meta "$meta"} ${SELECTION_JSON:+--selection "$SELECTION_JSON"}
+  --quick-deployable "$quick_deployable" ${meta:+--meta "$meta"} ${SELECTION_JSON:+--selection "$SELECTION_JSON"} \
+  ${guard:+--guard "$guard"} --coverage-gate "$(is_true "${KIT_COVERAGE_GATE:-false}" && echo true || echo false)"
 set_output deploy-type validation
 set_output quick-deployable "$quick_deployable"
 
 if [[ $rc -ne 0 ]]; then
   die "Validation failed: $(kit_node json --file "$WORK/result.json" --field message | head -c 500)"
 fi
+below="$(kit_node json --file "$WORK/summary.json" --field belowCoverage)"
+failed_checks=0
+if [[ -n "$below" ]]; then
+  err "Coverage gate: ${below//,/, } under ${KIT_COVERAGE_THRESHOLD:-75}% coverage."
+  failed_checks=1
+fi
+if [[ "$deletions_blocked" == "true" ]]; then
+  err "Deletion guard: this change deletes $DESTRUCTIVE_COUNT component(s). Add the '${KIT_ALLOW_DELETIONS_LABEL:-allow-deletions}' label to the pull request to approve them, then rerun this check."
+  failed_checks=1
+fi
+[[ $failed_checks -eq 0 ]] || exit 1
 log "Validation succeeded."

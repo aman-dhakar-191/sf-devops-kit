@@ -25,10 +25,17 @@ check() { # check DESCRIPTION COMMAND...
 mkdir -p "$T/bin"
 cat >"$T/bin/sf" <<'EOF'
 #!/usr/bin/env bash
-if [[ "$1 $2" == "project deploy" ]]; then
+if [[ "$1 $2" == "project deploy" || "$1 $2" == "apex run" ]]; then
   echo "$*" >>"$FAKE_LOG"
   cat "$FAKE_RESULT"
   exit "${FAKE_RC:-0}"
+fi
+if [[ "$1 $2" == "code-analyzer run" ]]; then
+  echo "$*" >>"$FAKE_LOG"
+  out=""
+  while [[ $# -gt 0 ]]; do [[ "$1" == "--output-file" ]] && out="$2"; shift; done
+  sed "s#@RUNDIR@#$PWD/#" "$FAKE_SCAN" >"$out"
+  exit 0
 fi
 exec "$REAL_SF" "$@"
 EOF
@@ -128,5 +135,124 @@ export GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$T/none.json"
 bash "$ROOT/scripts/validate.sh" >"$T/validate3.log" 2>&1 || { cat "$T/validate3.log"; exit 1; }
 check "no changes skips Salesforce" test ! -s "$FAKE_LOG"
 check "no changes status" grep -qx 'status=NoChanges' "$GITHUB_OUTPUT"
+
+# 6. Deletion guard without the label: Salesforce still validates, the run fails.
+common_env
+export GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$T/event.json" FAKE_RESULT="$T/ok.json" FAKE_RC=0 KIT_DELETION_GUARD=true
+unset KIT_VALIDATION_ID KIT_GITHUB_TOKEN GITHUB_TOKEN
+if bash "$ROOT/scripts/validate.sh" >"$T/guard.log" 2>&1; then cat "$T/guard.log"; echo "not ok - guard should fail without the label"; exit 1; fi
+check "guard still validates" grep -q '^project deploy validate ' "$FAKE_LOG"
+check "guard output" grep -qx 'deletions-blocked=true' "$GITHUB_OUTPUT"
+check "blocked validation is not offered for quick deploy" grep -qx "quick-deployable=false" "$GITHUB_OUTPUT"
+check "guard explains in the report" grep -q 'Deletions need approval' "$GITHUB_STEP_SUMMARY"
+
+# 7. Deletion guard with the label passes; the deploy plan counts what changes.
+common_env
+cat >"$T/labelled.json" <<EOF
+{"pull_request":{"number":7,"base":{"sha":"$BASE"},"head":{"sha":"$HEAD_SHA"},"labels":[{"name":"allow-deletions"}]}}
+EOF
+export GITHUB_EVENT_PATH="$T/labelled.json"
+bash "$ROOT/scripts/validate.sh" >"$T/guard2.log" 2>&1 || { cat "$T/guard2.log"; exit 1; }
+check "label approves deletions" grep -qx 'deletions-blocked=false' "$GITHUB_OUTPUT"
+check "deploy plan in report" grep -q 'Adds 0, changes 1, deletes 1.' "$GITHUB_STEP_SUMMARY"
+check "components-deleted output" grep -qx 'components-deleted=1' "$GITHUB_OUTPUT"
+unset KIT_DELETION_GUARD
+
+# 8. Coverage gate fails a passing validation when a changed class is under the threshold.
+common_env
+export KIT_COVERAGE_GATE=true
+cat >"$T/low.json" <<'EOF'
+{"status":0,"result":{"id":"0Af000000000011AAA","status":"Succeeded","success":true,"numberComponentsDeployed":2,"numberComponentsTotal":2,
+ "details":{"runTestResult":{"numTestsRun":"1","numFailures":"0","codeCoverage":[{"name":"Foo","numLocations":"4","numLocationsNotCovered":"2"}]}}}}
+EOF
+export FAKE_RESULT="$T/low.json"
+if bash "$ROOT/scripts/validate.sh" >"$T/gate.log" 2>&1; then cat "$T/gate.log"; echo "not ok - coverage gate should fail"; exit 1; fi
+check "gate names the class" grep -qx 'below-coverage=Foo' "$GITHUB_OUTPUT"
+check "gate in report" grep -q 'Coverage gate ❌' "$GITHUB_STEP_SUMMARY"
+common_env
+export FAKE_RESULT="$T/ok.json"
+bash "$ROOT/scripts/validate.sh" >"$T/gate2.log" 2>&1 || { cat "$T/gate2.log"; exit 1; }
+check "gate passes at 100%" grep -q 'every changed class is at or above 75%' "$GITHUB_STEP_SUMMARY"
+unset KIT_COVERAGE_GATE
+
+# 9. A failed deploy puts the component error on its source line.
+common_env
+cat >"$T/fail2.json" <<'EOF'
+{"status":1,"message":"Deploy failed.","result":{"id":"0Af000000000010AAA","status":"Failed","success":false,
+ "details":{"componentFailures":{"componentType":"ApexClass","fullName":"Foo","fileName":"classes/Foo.cls","problem":"Bad thing","problemType":"Error","lineNumber":"1","columnNumber":"8"}}}}
+EOF
+export FAKE_RESULT="$T/fail2.json" FAKE_RC=1
+bash "$ROOT/scripts/validate.sh" >"$T/annot.log" 2>&1 || true
+check "annotation on the source line" grep -q '^::error file=force-app/main/default/classes/Foo.cls,line=1,col=8' "$T/annot.log"
+export FAKE_RESULT="$T/ok.json" FAKE_RC=0
+
+# 10. Scan counts only findings on changed lines and fails at the threshold.
+common_env
+cat >"$T/scan.json" <<'EOF'
+{"runDir":"@RUNDIR@","violationCounts":{"total":2},"violations":[
+ {"rule":"ApexSharingViolations","engine":"pmd","severity":2,"tags":[],"primaryLocationIndex":0,"locations":[{"file":"force-app/main/default/classes/Foo.cls","startLine":1,"endLine":1}],"message":"Declare sharing","resources":[]},
+ {"rule":"OldRule","engine":"pmd","severity":1,"tags":[],"primaryLocationIndex":0,"locations":[{"file":"force-app/main/default/classes/Foo.cls","startLine":40}],"message":"Old finding","resources":[]}]}
+EOF
+export FAKE_SCAN="$T/scan.json"
+if bash "$ROOT/scripts/scan.sh" >"$T/scan.log" 2>&1; then cat "$T/scan.log"; echo "not ok - scan should fail on a High finding"; exit 1; fi
+check "scan targets the changed class" grep -q -- '--target force-app/main/default/classes/Foo.cls' "$FAKE_LOG"
+check "scan skips deleted files" bash -c "! grep -q 'Old.txt' '$FAKE_LOG'"
+check "scan counts one finding in scope" grep -qx 'violations=1' "$GITHUB_OUTPUT"
+check "scan blocking output" grep -qx 'blocking-violations=1' "$GITHUB_OUTPUT"
+check "scan annotation" grep -q '^::error file=force-app/main/default/classes/Foo.cls,line=1' "$T/scan.log"
+common_env
+export KIT_SCAN_SEVERITY_THRESHOLD=1
+bash "$ROOT/scripts/scan.sh" >"$T/scan2.log" 2>&1 || { cat "$T/scan2.log"; exit 1; }
+check "scan passes when only Critical blocks" grep -qx 'status=Succeeded' "$GITHUB_OUTPUT"
+unset KIT_SCAN_SEVERITY_THRESHOLD
+
+# 11. apex-test runs the tests in the org and writes JUnit.
+common_env
+cat >"$T/apex.json" <<'EOF'
+{"status":100,"result":{"summary":{"outcome":"Failed","testsRan":2,"passing":1,"failing":1,"testRunCoverage":"80%","orgWideCoverage":"77%"},
+ "tests":[{"MethodName":"t","Outcome":"Pass","ApexClass":{"Name":"FooTest"},"RunTime":12},
+          {"MethodName":"u","Outcome":"Fail","Message":"Assertion Failed","StackTrace":"Class.FooTest.u: line 1, column 1","ApexClass":{"Name":"FooTest"},"RunTime":5}],
+ "coverage":{"coverage":[{"name":"Foo","totalLines":4,"totalCovered":3,"coveredPercent":75}]}}}
+EOF
+export FAKE_RESULT="$T/apex.json" FAKE_RC=100 KIT_TEST_LEVEL=RunLocalTests
+if bash "$ROOT/scripts/apex-test.sh" >"$T/apex.log" 2>&1; then cat "$T/apex.log"; echo "not ok - apex-test should fail"; exit 1; fi
+check "apex-test runs local tests" grep -q '^apex run test --target-org fake-org --code-coverage --wait 60 --test-level RunLocalTests' "$FAKE_LOG"
+check "apex-test outputs" grep -qx 'tests-failed=1' "$GITHUB_OUTPUT"
+junit="$(sed -n 's/^junit-file=//p' "$GITHUB_OUTPUT")"
+check "apex-test JUnit" grep -q '<testcase name="u" classname="FooTest"' "$junit"
+check "apex-test annotation" grep -q '^::error file=force-app/main/default/classes/FooTest.cls,line=1' "$T/apex.log"
+common_env
+export FAKE_RC=0 KIT_TEST_LEVEL=smart KIT_DELTA_FROM="$BASE"
+bash "$ROOT/scripts/apex-test.sh" >"$T/apex2.log" 2>&1 || true
+check "apex-test smart picks FooTest" grep -q -- '--tests FooTest' "$FAKE_LOG"
+unset KIT_TEST_LEVEL KIT_DELTA_FROM
+
+# 12. lwc-test passes the changed component's files to Jest.
+common_env
+mkdir -p force-app/main/default/lwc/hello/__tests__ node_modules/.bin
+echo 'export default class Hello {}' >force-app/main/default/lwc/hello/hello.js
+echo '<template></template>' >force-app/main/default/lwc/hello/hello.html
+echo 'test("x", () => {});' >force-app/main/default/lwc/hello/__tests__/hello.test.js
+echo node_modules >.gitignore
+git add -A && git commit -qm lwc
+LWC_SHA="$(git rev-parse HEAD)"
+cat >node_modules/.bin/sfdx-lwc-jest <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$FAKE_LOG"
+for a in "$@"; do case "$a" in --outputFile=*) out="${a#--outputFile=}" ;; esac; done
+echo '{"success":true,"numTotalTests":1,"numFailedTests":0,"numPassedTests":1,"testResults":[{"name":"'"$PWD"'/force-app/main/default/lwc/hello/__tests__/hello.test.js","status":"passed","message":"","assertionResults":[{"fullName":"x","title":"x","status":"passed","ancestorTitles":[],"failureMessages":[]}]}]}' >"$out"
+EOF
+chmod +x node_modules/.bin/sfdx-lwc-jest
+echo '<template><p>hi</p></template>' >force-app/main/default/lwc/hello/hello.html
+git commit -qam 'lwc template'
+export KIT_DELTA_FROM="$LWC_SHA"
+bash "$ROOT/scripts/lwc-test.sh" >"$T/lwc.log" 2>&1 || { cat "$T/lwc.log"; exit 1; }
+check "lwc-test passes the changed component files" grep -q -- '--findRelatedTests .*force-app/main/default/lwc/hello/hello.html' "$FAKE_LOG"
+check "lwc-test outputs" grep -qx 'tests-run=1' "$GITHUB_OUTPUT"
+common_env
+export KIT_DELTA_FROM=HEAD
+bash "$ROOT/scripts/lwc-test.sh" >"$T/lwc2.log" 2>&1 || { cat "$T/lwc2.log"; exit 1; }
+check "lwc-test with no component change skips Jest" test ! -s "$FAKE_LOG"
+unset KIT_DELTA_FROM
 
 echo "# $pass checks passed"

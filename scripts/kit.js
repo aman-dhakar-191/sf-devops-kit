@@ -9,11 +9,17 @@
 //   node kit.js report --kind validation --result R --package P --destructive D --selection S --md out.md --summary out.json
 //   node kit.js comment --kind validate --pr 12 --body out.md
 //   node kit.js find-validation --sha SHA --parent SHA
+//   node kit.js plan --name-status FILE --out plan.json
+//   node kit.js pr-has-label --pr 12 --label allow-deletions
+//   node kit.js scan-report | apex-test-report | lwc-test-report | notify   (see the scripts)
 const fs = require('fs');
 const { readManifest, countMembers } = require('./lib/manifest');
 const { packageDirectories } = require('./lib/project');
 const { selectTests } = require('./lib/select-tests');
-const { renderReport, summarize } = require('./lib/report');
+const { renderReport, summarize, coverageGate } = require('./lib/report');
+const { indexApex } = require('./lib/select-tests');
+const { planFromNameStatus } = require('./lib/plan');
+const { deployAnnotations } = require('./lib/annotations');
 const gh = require('./lib/github');
 const { findValidation } = require('./lib/validation');
 
@@ -47,7 +53,7 @@ function event() {
   return f && fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {};
 }
 
-function setOutputs(summary) {
+function setOutputs(summary, kind) {
   const values = {
     'job-id': summary.jobId,
     status: summary.status,
@@ -57,6 +63,10 @@ function setOutputs(summary) {
     'components-deployed': summary.componentsDeployed,
     'component-errors': summary.componentErrors,
   };
+  if (kind === 'validation') {
+    values['below-coverage'] = summary.belowCoverage;
+    values['deletions-blocked'] = summary.deletionsBlocked;
+  }
   const lines = Object.entries(values).map(([k, v]) => `${k}=${String(v == null ? '' : v).replace(/\r?\n/g, ' ')}`);
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, lines.join('\n') + '\n');
   for (const l of lines) console.log(`[sf-devops-kit] output ${l}`);
@@ -121,11 +131,25 @@ async function main() {
           ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
           : '',
       };
+      ctx.plan = readJson(a.plan);
+      ctx.guard = a.guard ? JSON.parse(a.guard) : null;
+      if (a['coverage-gate'] === 'true' && !ctx.noChanges && summarize(out, ctx).success) {
+        const tests = [...indexApex(sourceDirs()).classes.values()].filter((c) => c.isTest).map((c) => c.name);
+        ctx.gate = coverageGate(out, ctx.packageTypes, tests, Number(ctx.coverageThreshold || 75));
+        if (!summarize(out, ctx).testsRun && ctx.gate.checked) {
+          // Nothing measured the changed Apex, so none of it can pass the gate.
+          ctx.gate.failed = ctx.gate.unmeasured.map((name) => ({ name, percent: 0 }));
+          ctx.gate.unmeasured = [];
+        }
+      }
       fs.writeFileSync(a.md, renderReport(out, ctx));
       const summary = summarize(out, ctx);
       if (ctx.noChanges) summary.status = 'NoChanges';
       if (a.summary) fs.writeFileSync(a.summary, JSON.stringify(summary));
-      if (a['set-outputs']) setOutputs(summary);
+      if (a['set-outputs']) setOutputs(summary, ctx.kind);
+      if (a.annotate && !ctx.noChanges) {
+        for (const line of deployAnnotations(out, { gitTop: a.annotate, dirs: sourceDirs() })) console.log(line);
+      }
       return;
     }
     case 'comment': {
@@ -142,6 +166,33 @@ async function main() {
       process.stdout.write(pr ? String(pr.number) : '');
       return;
     }
+    case 'plan': {
+      const text = fs.existsSync(a['name-status']) ? fs.readFileSync(a['name-status'], 'utf8') : '';
+      fs.writeFileSync(a.out, JSON.stringify(planFromNameStatus(text)));
+      return;
+    }
+    case 'pr-has-label': {
+      const want = String(a.label || '').toLowerCase();
+      let labels;
+      try {
+        const client = gh.client();
+        labels = await client.paginate(`/repos/${process.env.GITHUB_REPOSITORY}/issues/${a.pr}/labels`);
+      } catch (e) {
+        // Fall back to the labels in the event (they can be stale on a re-run).
+        console.error(`::warning title=sf-devops-kit::Could not read the pull request labels (${e.message}); using the labels from the event.`);
+        labels = (event().pull_request || {}).labels || [];
+      }
+      process.stdout.write(labels.some((l) => String(l.name || '').toLowerCase() === want) ? 'true' : 'false');
+      return;
+    }
+    case 'scan-report':
+      return require('./lib/scan').main(a);
+    case 'apex-test-report':
+      return require('./lib/apex-test').main(a);
+    case 'lwc-test-report':
+      return require('./lib/lwc-test').main(a);
+    case 'notify':
+      return require('./lib/notify').main(a);
     case 'find-validation': {
       const client = gh.client();
       const res = await findValidation(client, {

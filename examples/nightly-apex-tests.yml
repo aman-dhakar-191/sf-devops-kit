@@ -1,0 +1,43 @@
+# Copy to .github/workflows/nightly-apex-tests.yml in your Salesforce project.
+# Runs every local Apex test in a sandbox each night, keeps the JUnit results, and posts
+# the result to Slack or Teams.
+name: Nightly Apex tests
+
+on:
+  schedule:
+    - cron: "0 2 * * *" # 02:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apex-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aman-dhakar-191/sf-devops-kit@v1
+        id: tests
+        with:
+          command: apex-test
+          auth-url: ${{ secrets.SANDBOX_AUTH_URL }}
+          test-level: RunLocalTests
+          wait: 120
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.tests.outputs.junit-file != ''
+        with:
+          name: apex-test-results
+          path: ${{ steps.tests.outputs.junit-file }}
+      - name: Post the result
+        if: always()
+        uses: aman-dhakar-191/sf-devops-kit@v1
+        with:
+          command: notify
+          slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}
+          teams-webhook-url: ${{ secrets.TEAMS_WEBHOOK_URL }}
+          notify-status: ${{ job.status }}
+          notify-title: Nightly Apex tests ${{ job.status }}
+          notify-message: |
+            Tests run: ${{ steps.tests.outputs.tests-run }}
+            Tests failed: ${{ steps.tests.outputs.tests-failed }}
+            Coverage: ${{ steps.tests.outputs.coverage }}%

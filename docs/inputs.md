@@ -7,53 +7,74 @@ The root action takes every input plus `command`. Each folder action takes the i
 
 | Input | Default | Used by | Description |
 |---|---|---|---|
-| `command` | (required) | root action | What to run: `validate`, `deploy` or `setup`. |
-| `auth-url` |  | setup, validate, deploy | SFDX auth URL of the target org (`force://...`), from `sf org display --verbose`. Store it in a secret. Use this or the three JWT inputs. |
-| `jwt-client-id` |  | setup, validate, deploy | Consumer key of the connected app, for JWT login. |
-| `jwt-key` |  | setup, validate, deploy | Private key (PEM text, not a path) that matches the connected app certificate, for JWT login. Store it in a secret. |
-| `username` |  | setup, validate, deploy | Salesforce username to log in as, for JWT login. |
-| `instance-url` | `https://login.salesforce.com` | setup, validate, deploy | Login URL for JWT login. Use https://test.salesforce.com for sandboxes, or your My Domain URL. |
-| `org-alias` | `sf-devops-kit-org` | setup, validate, deploy | Alias the logged-in org gets. Later steps in the job can use it with `sf ... --target-org`. |
+| `command` | (required) | root action | What to run: `setup`, `validate`, `deploy`, `scan`, `apex-test`, `lwc-test`, `notify`. |
+| `auth-url` |  | setup, validate, deploy, apex-test | SFDX auth URL of the target org (`force://...`), from `sf org display --verbose`. Store it in a secret. Use this or the three JWT inputs. |
+| `jwt-client-id` |  | setup, validate, deploy, apex-test | Consumer key of the connected app, for JWT login. |
+| `jwt-key` |  | setup, validate, deploy, apex-test | Private key (PEM text, not a path) that matches the connected app certificate, for JWT login. Store it in a secret. |
+| `username` |  | setup, validate, deploy, apex-test | Salesforce username to log in as, for JWT login. |
+| `instance-url` | `https://login.salesforce.com` | setup, validate, deploy, apex-test | Login URL for JWT login. Use https://test.salesforce.com for sandboxes, or your My Domain URL. |
+| `org-alias` | `sf-devops-kit-org` | setup, validate, deploy, apex-test | Alias the logged-in org gets. Later steps in the job can use it with `sf ... --target-org`. |
 | `login` | `true` | setup | For setup: set to false to only install the CLI. |
-| `sf-cli-version` | `2.160.6` | setup, validate, deploy | Exact @salesforce/cli version to install. Pinned so a CLI release cannot break your pipeline. |
-| `sgd-version` | `6.45.1` | setup, validate, deploy | Exact sfdx-git-delta plugin version to install, or `none`. |
-| `cache` | `true` | setup, validate, deploy | Cache the installed CLI and plugin between runs. |
-| `working-directory` | `.` | validate, deploy | Folder that holds sfdx-project.json, relative to the repository root. |
-| `source-dir` |  | validate, deploy | Source folders to look at, comma separated. Defaults to the packageDirectories in sfdx-project.json. |
-| `delta` | `true` | validate, deploy | Deploy only what changed (sfdx-git-delta). Set to false to deploy everything in source-dir. |
-| `delta-from` | `auto` | validate, deploy | Commit the delta starts from. `auto` uses the pull request base, or the commit before the push. |
-| `delta-to` | `HEAD` | validate, deploy | Commit the delta ends at. |
-| `ignore-file` |  | validate, deploy | File listing paths sfdx-git-delta should ignore (same format as .forceignore). |
+| `sf-cli-version` | `2.160.6` | setup, validate, deploy, scan, apex-test | Exact @salesforce/cli version to install. Pinned so a CLI release cannot break your pipeline. |
+| `sgd-version` | `6.45.1` | setup, validate, deploy, scan, apex-test | Exact sfdx-git-delta plugin version to install, or `none`. |
+| `code-analyzer-version` | `5.16.0` | scan | For scan: exact Salesforce Code Analyzer plugin version to install. |
+| `cache` | `true` | setup, validate, deploy, scan, apex-test | Cache the installed CLI and plugins between runs. |
+| `working-directory` | `.` | validate, deploy, scan, apex-test, lwc-test | Folder that holds sfdx-project.json, relative to the repository root. |
+| `source-dir` |  | validate, deploy, scan, apex-test, lwc-test | Source folders to look at, comma separated. Defaults to the packageDirectories in sfdx-project.json. |
+| `delta` | `true` | validate, deploy, apex-test, lwc-test | Work only on what changed. Set to false to deploy everything in source-dir (validate, deploy) or run every Jest test (lwc-test). |
+| `delta-from` | `auto` | validate, deploy, scan, apex-test, lwc-test | Commit the change starts from. `auto` uses the pull request base, or the commit before the push. |
+| `delta-to` | `HEAD` | validate, deploy, scan, apex-test, lwc-test | Commit the change ends at. |
+| `ignore-file` |  | validate, deploy, apex-test | File listing paths sfdx-git-delta should ignore (same format as .forceignore). |
 | `destructive-changes` | `post` | validate, deploy | What to do with deleted metadata: `post` deletes after the deploy, `pre` before it, `none` never deletes. |
-| `test-level` | `smart` | validate, deploy | `smart` picks the tests for the changed Apex. Or a Salesforce test level: RunSpecifiedTests, RunLocalTests, RunAllTestsInOrg, RunRelevantTests, NoTestRun. |
-| `tests` |  | validate, deploy | Test classes to run, comma separated. Required for RunSpecifiedTests; with `smart` they are added to the picked tests. |
-| `test-fallback` | `RunLocalTests` | validate, deploy | With `smart`, what to run when a changed class has no test found: RunLocalTests, RunAllTestsInOrg, or `fail` to stop. |
-| `coverage-threshold` | `75` | validate, deploy | Coverage percent under which a class is flagged in the report. |
-| `wait` | `60` | validate, deploy | Minutes to wait for Salesforce to finish. |
-| `api-version` |  | validate, deploy | Metadata API version override, such as 62.0. |
+| `test-level` | `smart` | validate, deploy, apex-test | `smart` picks the tests for the changed Apex. Or a Salesforce test level: RunSpecifiedTests, RunLocalTests, RunAllTestsInOrg, RunRelevantTests (beta, validate and deploy only), NoTestRun. |
+| `tests` |  | validate, deploy, apex-test | Test classes to run, comma separated. Required for RunSpecifiedTests; with `smart` they are added to the picked tests. |
+| `test-fallback` | `RunLocalTests` | validate, deploy, apex-test | With `smart`, what to run when a changed class has no test found: RunLocalTests, RunAllTestsInOrg, or `fail` to stop. |
+| `coverage-threshold` | `75` | validate, deploy, apex-test | Coverage percent under which a class is flagged in the report (and fails the run with coverage-gate). |
+| `coverage-gate` | `false` | validate | For validate: fail when a changed Apex class or trigger is under coverage-threshold. |
+| `deletion-guard` | `false` | validate | For validate: fail while the pull request deletes metadata and does not have the allow-deletions-label label. |
+| `allow-deletions-label` | `allow-deletions` | validate | For validate: pull request label that approves deletions when deletion-guard is on. |
+| `wait` | `60` | validate, deploy, apex-test | Minutes to wait for Salesforce to finish. |
+| `api-version` |  | validate, deploy, apex-test | Metadata API version override, such as 62.0. |
 | `ignore-warnings` | `false` | validate, deploy | Let the deploy succeed when Salesforce reports warnings. |
 | `validation-id` | `auto` | deploy | For deploy: `auto` quick deploys the merged pull request's validation when it is still valid; a job ID (0Af...) quick deploys that validation; `none` always deploys the delta. |
 | `quick-deploy-fallback` | `true` | deploy | For deploy: when a quick deploy fails, deploy the delta instead of failing. |
 | `dry-run` | `false` | deploy | For deploy: check the deploy and run tests, but save nothing to the org. |
-| `pr-comment` | `true` | validate, deploy | Post the results as a pull request comment (updated in place on each run). |
-| `comment-author` | `github-actions[bot]` | validate, deploy | Login whose sf-devops-kit comments are trusted and updated. Change it only if you pass a personal token as github-token. |
-| `github-token` | `${{ github.token }}` | validate, deploy | Token for the pull request comment and lookups. |
+| `scan-scope` | `changed-lines` | scan | For scan: `changed-lines` reports only findings on lines the change touches, `changed-files` everything in changed files, `all` the whole source-dir. |
+| `scan-severity-threshold` | `2` | scan | For scan: fail on findings at this severity or worse: 1 (Critical), 2 (High), 3 (Moderate), 4 (Low), 5 (Info), or `none` to only report. |
+| `scan-rule-selector` | `Recommended` | scan | For scan: Code Analyzer rule selector, comma separated, such as Recommended or pmd:Security. |
+| `scan-config` |  | scan | For scan: path to a code-analyzer.yml, relative to working-directory. One in working-directory is used automatically. |
+| `install-dependencies` | `true` | lwc-test | For lwc-test: run `npm ci` (or `npm install`) when node_modules is missing. |
+| `annotations` | `true` | validate, deploy, scan, apex-test, lwc-test | Put errors, test failures and findings on the changed lines of the pull request diff. |
+| `pr-comment` | `true` | validate, deploy, scan, lwc-test | Post the results as a pull request comment (updated in place on each run). |
+| `comment-author` | `github-actions[bot]` | validate, deploy, scan, lwc-test | Login whose sf-devops-kit comments are trusted and updated. Change it only if you pass a personal token as github-token. |
+| `github-token` | `${{ github.token }}` | validate, deploy, scan, lwc-test | Token for the pull request comment and lookups. |
+| `slack-webhook-url` |  | notify | For notify: Slack incoming webhook URL. Store it in a secret. |
+| `teams-webhook-url` |  | notify | For notify: Microsoft Teams webhook URL (a Workflows "post to a channel when a webhook request is received" URL). Store it in a secret. |
+| `notify-status` |  | notify | For notify: the result to report, such as `${{ job.status }}` or a status output (Succeeded, Failed). |
+| `notify-title` |  | notify | For notify: headline. Defaults to the workflow name and the result. |
+| `notify-message` |  | notify | For notify: extra text, one fact per line as `Label: value`. |
 
 ## Outputs
 
 | Output | Set by | Description |
 |---|---|---|
-| `org-alias` | setup, validate, deploy | Alias of the logged-in org. |
-| `cli-path` | setup, validate, deploy | Folder that holds the sf binary. |
+| `org-alias` | setup, validate, deploy, apex-test | Alias of the logged-in org. |
+| `cli-path` | setup, validate, deploy, scan, apex-test | Folder that holds the sf binary. |
 | `job-id` | validate, deploy | Salesforce deploy job ID. For a validation, this is the ID to quick deploy. |
-| `status` | validate, deploy | Salesforce status: Succeeded, Failed, Canceled, or NoChanges. |
+| `status` | validate, deploy, scan, apex-test, lwc-test | Result: Succeeded, Failed, Canceled, or NoChanges. |
 | `deploy-type` | validate, deploy | What ran: validation, deploy, dry-run, quick-deploy, or none. |
 | `quick-deployable` | validate | true when the validation can be quick deployed. |
-| `has-changes` | validate, deploy | true when the delta has anything to deploy or delete. |
-| `test-level` | validate, deploy | Test level that was used (none means no Apex changed). |
-| `tests` | validate, deploy | Comma-separated tests run with RunSpecifiedTests. |
-| `tests-run` | validate, deploy | Number of Apex tests run. |
-| `tests-failed` | validate, deploy | Number of Apex tests that failed. |
-| `coverage` | validate, deploy | Code coverage percent of the changed Apex. |
+| `has-changes` | validate, deploy, scan, apex-test, lwc-test | true when the change has anything to deploy, delete, scan or test. |
+| `components-deleted` | validate, deploy | Number of components the change deletes. |
+| `deletions-blocked` | validate | true when deletion-guard stopped the run. |
+| `below-coverage` | validate | Changed Apex classes and triggers under coverage-threshold, comma separated. |
+| `test-level` | validate, deploy, apex-test | Test level that was used (none means no Apex changed). |
+| `tests` | validate, deploy, apex-test | Comma-separated tests run with RunSpecifiedTests. |
+| `tests-run` | validate, deploy, apex-test, lwc-test | Number of tests run. |
+| `tests-failed` | validate, deploy, apex-test, lwc-test | Number of tests that failed. |
+| `coverage` | validate, deploy, apex-test | Code coverage percent of the changed Apex (apex-test: of the test run). |
 | `components-deployed` | validate, deploy | Number of components deployed. |
 | `component-errors` | validate, deploy | Number of component errors. |
+| `violations` | scan | Number of Code Analyzer findings in scan-scope. |
+| `blocking-violations` | scan | Number of findings at or above scan-severity-threshold. |
+| `junit-file` | apex-test, lwc-test | Path of a JUnit XML file with the test results, for test reporters. |
