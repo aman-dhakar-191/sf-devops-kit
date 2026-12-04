@@ -1,0 +1,30 @@
+# Copy to .github/workflows/deploy-on-merge.yml in your Salesforce project.
+# On merge, quick deploys the pull request's validation (no tests rerun) when it is
+# still valid, and otherwise deploys the delta with the tests for the changed Apex.
+name: Deploy on merge
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write # to find the validation and comment the deploy result
+
+concurrency:
+  group: sf-deploy-main
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production # optional: add required reviewers in the repo's settings
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: aman-dhakar-191/sf-devops-kit@v1
+        with:
+          command: deploy
+          auth-url: ${{ secrets.SFDX_AUTH_URL }}

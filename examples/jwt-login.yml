@@ -1,0 +1,26 @@
+# Same as validate-pull-request.yml, logging in with a connected app (JWT bearer flow)
+# instead of an auth URL. See docs/authentication.md for the connected app setup.
+name: Validate pull request (JWT)
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: aman-dhakar-191/sf-devops-kit/validate@v1
+        with:
+          jwt-client-id: ${{ secrets.SF_CLIENT_ID }}
+          jwt-key: ${{ secrets.SF_JWT_KEY }}
+          username: ${{ vars.SF_USERNAME }}
+          instance-url: https://test.salesforce.com # sandbox; use login.salesforce.com or My Domain for production
