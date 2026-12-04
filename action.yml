@@ -122,11 +122,11 @@ inputs:
     required: false
     default: 'false'
   validation-id:
-    description: 'For deploy: `auto` quick deploys the merged pull request''s validation when it is still valid; a job ID (0Af...) quick deploys that validation; `none` always deploys the delta.'
+    description: 'For deploy: `auto` quick deploys the merged pull request''s validation when the merged source is exactly what was validated; a job ID (0Af...) quick deploys that validation without checks; `none` always deploys the delta.'
     required: false
     default: 'auto'
   quick-deploy-fallback:
-    description: 'For deploy: when a quick deploy fails, deploy the delta instead of failing.'
+    description: 'For deploy: when the merged pull request''s validation no longer matches the merged source, or the quick deploy fails, deploy the delta instead of failing.'
     required: false
     default: 'true'
   dry-run:

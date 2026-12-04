@@ -36,8 +36,8 @@ The root action takes every input plus `command`. Each folder action takes the i
 | `wait` | `60` | validate, deploy, apex-test | Minutes to wait for Salesforce to finish. |
 | `api-version` |  | validate, deploy, apex-test | Metadata API version override, such as 62.0. |
 | `ignore-warnings` | `false` | validate, deploy | Let the deploy succeed when Salesforce reports warnings. |
-| `validation-id` | `auto` | deploy | For deploy: `auto` quick deploys the merged pull request's validation when it is still valid; a job ID (0Af...) quick deploys that validation; `none` always deploys the delta. |
-| `quick-deploy-fallback` | `true` | deploy | For deploy: when a quick deploy fails, deploy the delta instead of failing. |
+| `validation-id` | `auto` | deploy | For deploy: `auto` quick deploys the merged pull request's validation when the merged source is exactly what was validated; a job ID (0Af...) quick deploys that validation without checks; `none` always deploys the delta. |
+| `quick-deploy-fallback` | `true` | deploy | For deploy: when the merged pull request's validation no longer matches the merged source, or the quick deploy fails, deploy the delta instead of failing. |
 | `dry-run` | `false` | deploy | For deploy: check the deploy and run tests, but save nothing to the org. |
 | `scan-scope` | `changed-lines` | scan | For scan: `changed-lines` reports only findings on lines the change touches, `changed-files` everything in changed files, `all` the whole source-dir. |
 | `scan-severity-threshold` | `2` | scan | For scan: fail on findings at this severity or worse: 1 (Critical), 2 (High), 3 (Moderate), 4 (Low), 5 (Info), or `none` to only report. |

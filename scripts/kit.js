@@ -8,7 +8,7 @@
 //   node kit.js select-tests --package P --destructive D --out sel.json
 //   node kit.js report --kind validation --result R --package P --destructive D --selection S --md out.md --summary out.json
 //   node kit.js comment --kind validate --pr 12 --body out.md
-//   node kit.js find-validation --sha SHA --parent SHA
+//   node kit.js find-validation --sha SHA --source-to HASH --source-from HASH
 //   node kit.js plan --name-status FILE --out plan.json
 //   node kit.js pr-has-label --pr 12 --label allow-deletions
 //   node kit.js scan-report | apex-test-report | lwc-test-report | notify   (see the scripts)
@@ -198,7 +198,7 @@ async function main() {
       const res = await findValidation(client, {
         repo: process.env.GITHUB_REPOSITORY,
         sha: a.sha,
-        parentSha: a.parent,
+        current: { to: a['source-to'] || '', from: a['source-from'] || '' },
         author: process.env.KIT_COMMENT_AUTHOR || '',
       });
       process.stdout.write(JSON.stringify(res));

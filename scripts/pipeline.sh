@@ -116,6 +116,36 @@ compute_delta() {
   fi
 }
 
+# Fingerprint of everything in COMMIT that decides what gets deployed: the source folders,
+# sfdx-project.json, .forceignore and ignore-file. Other files, such as workflows and docs,
+# don't count, so changing them never makes a validation stale. Prints a hash; fails when
+# git can't read the commit.
+source_fingerprint() {
+  local commit="$1" dirs=() paths=() listing
+  git rev-parse --verify --quiet "$commit^{commit}" >/dev/null || return 1
+  mapfile -t dirs < <(kit_node source-dirs)
+  [[ ${#dirs[@]} -gt 0 ]] || return 1
+  paths=("${dirs[@]}" sfdx-project.json .forceignore)
+  if [[ -n "${KIT_IGNORE_FILE:-}" ]] && git ls-files --error-unmatch -- "$KIT_IGNORE_FILE" >/dev/null 2>&1; then
+    paths+=("$KIT_IGNORE_FILE")
+  fi
+  listing="$(git ls-tree -r --full-name "$commit" -- "${paths[@]}")" || return 1
+  printf 'sf-devops-kit source v1\n%s\n' "$listing" | git hash-object --stdin
+}
+
+# Sets SOURCE_JSON to the fingerprints of the delta's two ends, {"from":..,"to":..}, so the
+# deploy command can prove the merged code is what was validated. "from" is null when delta
+# is off (the whole source was validated). Empty when a fingerprint can't be taken.
+source_json() {
+  local to from=""
+  SOURCE_JSON=""
+  to="$(source_fingerprint "${DELTA_TO:-HEAD}")" || return 0
+  if [[ -n "${DELTA_FROM:-}" ]]; then
+    from="$(source_fingerprint "$DELTA_FROM")" || return 0
+  fi
+  SOURCE_JSON="$(node -e 'process.stdout.write(JSON.stringify({ from: process.argv[2] || null, to: process.argv[1] }))' "$to" "$from")"
+}
+
 # Sets TEST_LEVEL (RunSpecifiedTests|RunLocalTests|RunAllTestsInOrg|RunRelevantTests|NoTestRun|none),
 # TESTS (array) and SELECTION_JSON.
 resolve_tests() {

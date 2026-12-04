@@ -89,7 +89,8 @@ check "validate picks FooTest" grep -q -- '--test-level RunSpecifiedTests --test
 check "validate passes post destructive changes" grep -q -- '--post-destructive-changes .*destructiveChanges.xml' "$FAKE_LOG"
 check "validate output job-id" grep -qx 'job-id=0Af000000000009AAA' "$GITHUB_OUTPUT"
 check "validate is quick deployable" grep -qx 'quick-deployable=true' "$GITHUB_OUTPUT"
-check "summary has meta" grep -q 'sf-devops-kit:meta {"v":1,"jobId":"0Af000000000009AAA","quickDeployable":true' "$GITHUB_STEP_SUMMARY"
+check "meta has the source fingerprint" grep -q '"source":{"from":"[0-9a-f]\{40\}","to":"[0-9a-f]\{40\}"}' "$GITHUB_STEP_SUMMARY"
+check "summary has meta" grep -q 'sf-devops-kit:meta {"v":2,"jobId":"0Af000000000009AAA","quickDeployable":true' "$GITHUB_STEP_SUMMARY"
 
 # 2. Validate failure exits non-zero and still writes the report.
 common_env
@@ -254,5 +255,104 @@ export KIT_DELTA_FROM=HEAD
 bash "$ROOT/scripts/lwc-test.sh" >"$T/lwc2.log" 2>&1 || { cat "$T/lwc2.log"; exit 1; }
 check "lwc-test with no component change skips Jest" test ! -s "$FAKE_LOG"
 unset KIT_DELTA_FROM
+
+# 13. Quick deploy on merge reuses the validation only when the merged source matches it.
+# A fake GitHub API serves the merged pull request and its validation comment.
+cat >"$T/github.js" <<'EOF'
+const http = require('http');
+const fs = require('fs');
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://x');
+  let body = [];
+  const pulls = url.pathname.match(/^\/repos\/o\/r\/commits\/([0-9a-f]+)\/pulls$/);
+  if (pulls) body = [{ number: 7, merged_at: '2026-12-04T00:00:00Z', merge_commit_sha: pulls[1] }];
+  else if (url.pathname === '/repos/o/r/issues/7/comments') {
+    body = [{ id: 1, user: { login: 'github-actions[bot]' }, body: fs.readFileSync(process.env.FAKE_COMMENT, 'utf8') }];
+  } else res.statusCode = 404;
+  res.setHeader('Content-Type', 'application/json');
+  res.end(JSON.stringify(body));
+});
+server.listen(0, '127.0.0.1', () => fs.writeFileSync(process.env.FAKE_PORT_FILE, String(server.address().port)));
+EOF
+export FAKE_COMMENT="$T/comment.md" FAKE_PORT_FILE="$T/port"
+node "$T/github.js" &
+GH_PID=$!
+trap 'kill $GH_PID 2>/dev/null || true; [[ -n "${KEEP:-}" ]] || rm -rf "$T"' EXIT
+for _ in $(seq 50); do [[ -s "$FAKE_PORT_FILE" ]] && break; sleep 0.1; done
+export GITHUB_API_URL="http://127.0.0.1:$(cat "$FAKE_PORT_FILE")" GITHUB_REPOSITORY=o/r KIT_GITHUB_TOKEN=fake NO_PROXY=127.0.0.1
+unset NODE_USE_ENV_PROXY
+
+git checkout -q -b feature
+apex Foo 'public class Foo { public Integer x() { return 2; } }'
+git commit -qam 'feature change'
+FEATURE="$(git rev-parse HEAD)"
+git checkout -q master 2>/dev/null || git checkout -q main
+MAIN_BRANCH="$(git rev-parse --abbrev-ref HEAD)"
+M0="$(git rev-parse HEAD)"
+
+# Validate the pull request's merge commit; its report becomes the PR comment.
+git checkout -q -b merge-ref "$M0" && git merge -q --no-ff feature -m 'merge ref'
+common_env
+cat >"$T/pr.json" <<EOF
+{"pull_request":{"number":7,"base":{"sha":"$M0"},"head":{"sha":"$FEATURE"}}}
+EOF
+export GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$T/pr.json" FAKE_RESULT="$T/ok.json" FAKE_RC=0 GITHUB_STEP_SUMMARY="$T/validated.md"
+: >"$GITHUB_STEP_SUMMARY"
+bash "$ROOT/scripts/validate.sh" >"$T/qd-validate.log" 2>&1 || { cat "$T/qd-validate.log"; exit 1; }
+cp "$GITHUB_STEP_SUMMARY" "$FAKE_COMMENT"
+git checkout -q "$MAIN_BRANCH"
+
+# merge_onto COMMIT: merges feature onto COMMIT as a push to main would, and checks it out.
+merge_onto() {
+  local base
+  base="$(git rev-parse "$1")"
+  git checkout -q --detach "$base"
+  git merge -q --no-ff feature -m 'Merge pull request #7'
+  printf '{"before":"%s"}' "$base" >"$T/push.json"
+}
+deploy_auto() { # deploy_auto LOG
+  common_env
+  export GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$T/push.json" KIT_VALIDATION_ID=auto GITHUB_STEP_SUMMARY="$T/deployed.md"
+  : >"$GITHUB_STEP_SUMMARY"
+  bash "$ROOT/scripts/deploy.sh" >"$1" 2>&1
+}
+
+# a. Base moved only by a workflow change: the source still matches, so it quick deploys.
+git checkout -q --detach "$M0"
+mkdir -p .github/workflows && echo 'on: push' >.github/workflows/ci.yml
+git add .github && git commit -qm 'workflow only'
+merge_onto HEAD
+deploy_auto "$T/qd-a.log" || { cat "$T/qd-a.log"; exit 1; }
+check "matching source quick deploys" grep -q '^project deploy quick --job-id 0Af000000000009AAA' "$FAKE_LOG"
+check "matching source deploy-type" grep -qx 'deploy-type=quick-deploy' "$GITHUB_OUTPUT"
+
+# b. Base moved with a source change: the validated package is stale, so it deploys the delta.
+git checkout -q --detach "$M0"
+apex Bar 'public class Bar { }'
+git add -A force-app && git commit -qm 'base source change'
+merge_onto HEAD
+deploy_auto "$T/qd-b.log" || { cat "$T/qd-b.log"; exit 1; }
+check "stale validation is not quick deployed" bash -c "! grep -q '^project deploy quick' '$FAKE_LOG'"
+check "stale validation deploys the delta" grep -q '^project deploy start ' "$FAKE_LOG"
+check "stale validation reason in the log" grep -q 'merged source is not what was validated' "$T/qd-b.log"
+check "stale validation reason in the report" grep -q 'No quick deploy: the merged source is not what was validated' "$GITHUB_STEP_SUMMARY"
+
+# c. Same, with quick-deploy-fallback false: nothing is deployed and the run fails.
+export KIT_QUICK_DEPLOY_FALLBACK=false
+if deploy_auto "$T/qd-c.log"; then cat "$T/qd-c.log"; echo "not ok - stale validation with fallback false should fail"; exit 1; fi
+check "fallback false deploys nothing" test ! -s "$FAKE_LOG"
+check "fallback false explains" grep -q 'quick-deploy-fallback is false' "$T/qd-c.log"
+unset KIT_QUICK_DEPLOY_FALLBACK
+
+# d. A validation recorded without a fingerprint (older kit) is never quick deployed.
+sed -i 's/,"source":{[^}]*}//; s/{"v":2,/{"v":1,/' "$FAKE_COMMENT"
+check "comment now has no fingerprint" bash -c "! grep -q '\"source\"' '$FAKE_COMMENT'"
+git checkout -q --detach "$M0"
+merge_onto HEAD
+deploy_auto "$T/qd-d.log" || { cat "$T/qd-d.log"; exit 1; }
+check "no fingerprint deploys the delta" grep -q '^project deploy start ' "$FAKE_LOG"
+check "no fingerprint is not quick deployed" bash -c "! grep -q '^project deploy quick' '$FAKE_LOG'"
+check "no fingerprint reason" grep -q 'without a source fingerprint' "$T/qd-d.log"
+unset KIT_VALIDATION_ID
 
 echo "# $pass checks passed"
