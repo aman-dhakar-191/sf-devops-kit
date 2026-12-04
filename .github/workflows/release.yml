@@ -1,0 +1,114 @@
+# Releases sf-devops-kit: bumps the version from the latest vX.Y.Z tag, tags the commit,
+# creates a GitHub release with generated notes, and moves the major tag (v1, v2, ...)
+# so users pinned to @v1 get it. Run it from the Actions tab: Release > Run workflow.
+# How to use it: docs/releasing.md
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to increase
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      ref:
+        description: Branch, tag or commit to release
+        type: string
+        default: main
+
+permissions:
+  contents: write # create the tags and the release
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0 # all tags, to find the latest version
+
+      - name: Test the commit being released
+        run: npm test # the end-to-end part skips itself without the Salesforce CLI
+
+      - name: Work out the next version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          set -euo pipefail
+          latest="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
+          if [[ -z "$latest" ]]; then latest=v0.0.0; fi
+          IFS=. read -r major minor patch <<<"${latest#v}"
+          case "$BUMP" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+            *) echo "::error::bump must be major, minor or patch (got $BUMP)"; exit 1 ;;
+          esac
+          next="v$major.$minor.$patch"
+          sha="$(git rev-parse HEAD)"
+          if git rev-parse -q --verify "refs/tags/$next" >/dev/null; then
+            echo "::error::Tag $next already exists (on $(git rev-list -n 1 "$next")). Nothing was changed."
+            exit 1
+          fi
+          already="$(git tag --points-at "$sha" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true)"
+          if [[ -n "$already" ]]; then
+            echo "::error::$sha is already released as $already. Nothing was changed."
+            exit 1
+          fi
+          echo "Latest release: $latest. Releasing ${sha:0:7} as $next (major tag v$major)."
+          {
+            echo "tag=$next"
+            echo "major=v$major"
+            echo "sha=$sha"
+            echo "previous=$latest"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Tag and create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          SHA: ${{ steps.version.outputs.sha }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+        run: |
+          set -euo pipefail
+          args=(--target "$SHA" --title "$TAG" --generate-notes)
+          # Notes from the previous release onwards; the first release lists everything.
+          if [[ "$PREVIOUS" != "v0.0.0" ]]; then args+=(--notes-start-tag "$PREVIOUS"); fi
+          gh release create "$TAG" "${args[@]}" --repo "$GITHUB_REPOSITORY"
+
+      - name: Move the major tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAJOR: ${{ steps.version.outputs.major }}
+          SHA: ${{ steps.version.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$MAJOR" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$MAJOR" -f sha="$SHA" -F force=true >/dev/null
+            echo "Moved $MAJOR to ${SHA:0:7}."
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$MAJOR" -f sha="$SHA" >/dev/null
+            echo "Created $MAJOR on ${SHA:0:7}."
+          fi
+
+      - name: Summary
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          MAJOR: ${{ steps.version.outputs.major }}
+          SHA: ${{ steps.version.outputs.sha }}
+        run: |
+          {
+            echo "### Released $TAG"
+            echo
+            echo "Commit \`${SHA:0:7}\` is tagged \`$TAG\` and \`$MAJOR\`."
+            echo "[Release page]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG)"
+            echo
+            echo "To list it on GitHub Marketplace, edit the release and tick **Publish this Action to the GitHub Marketplace**."
+          } >>"$GITHUB_STEP_SUMMARY"
