@@ -26,9 +26,8 @@ Each step is in the run's log, and the run's summary links the release.
 
 ### The first release
 
-There are no tags yet, so the first run starts from `v0.0.0`. Run it with **bump** `major`
-and **ref** `7e30498` (the commit tested against a real org) to get `v1.0.0` and `v1` on
-that commit. Later fixes and features then go out as `v1.0.1`, `v1.1.0` and so on from `main`.
+`v1.0.0` was released from `main` on 2026-12-04, so the next runs start from it: fixes and
+features go out as `v1.0.1`, `v1.1.0` and so on.
 
 ### Permissions
 

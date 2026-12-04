@@ -72,7 +72,7 @@ jobs:
 ```
 
 More in [`examples/`](examples), including [all the pull request checks](examples/pull-request-checks.yml)
-and [nightly Apex tests](examples/nightly-apex-tests.yml). Until the first release, use `@main` in place of `@v1`.
+and [nightly Apex tests](examples/nightly-apex-tests.yml).
 
 ## Commands
 
