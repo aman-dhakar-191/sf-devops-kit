@@ -135,4 +135,5 @@ npm run generate    # rebuild the action.yml files and docs/inputs.md after chan
 
 The `action.yml` files are generated from one list in `tools/generate-actions.js`.
 The logic lives in `scripts/` (bash for the steps, Node.js with no dependencies for parsing,
-test selection and the GitHub API). Releasing and Marketplace: [docs/releasing.md](docs/releasing.md).
+test selection and the GitHub API). Releases are made by the **Release** workflow (Actions > Release > Run workflow, pick
+patch, minor or major); see [docs/releasing.md](docs/releasing.md).
