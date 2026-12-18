@@ -1,10 +1,10 @@
 name: Packages
 on:
   pull_request:
-    paths: ['packages/**', 'package.json', 'package-lock.json', '.github/workflows/packages.yml']
+    paths: ['packages/**', 'package.json', 'package-lock.json', '.github/workflows/packages.yml', 'tools/package-noctan.sh', 'tools/verify-noctan-packages.sh']
   push:
     branches: [main]
-    paths: ['packages/**', 'package.json', 'package-lock.json', '.github/workflows/packages.yml']
+    paths: ['packages/**', 'package.json', 'package-lock.json', '.github/workflows/packages.yml', 'tools/package-noctan.sh', 'tools/verify-noctan-packages.sh']
 permissions:
   contents: read
 jobs:
@@ -27,3 +27,32 @@ jobs:
       - run: npm run build
       - run: npm run test:packages
       - run: npm test
+
+  # Builds the installable files (sf plugin tarball and VS Code .vsix) and installs each one,
+  # the plugin with the Salesforce CLI and the .vsix with VS Code. Nothing is published:
+  # the files are kept as this run's artifact for 14 days.
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install --no-audit --no-fund
+      - run: npm run build
+      - run: bash tools/package-noctan.sh
+      - name: Get the Salesforce CLI and VS Code to install into
+        run: |
+          set -euo pipefail
+          npm install --global @salesforce/cli --no-audit --no-fund
+          # The oldest VS Code the extension supports (engines.vscode).
+          curl -fsSL -o "$RUNNER_TEMP/vscode.tar.gz" https://update.code.visualstudio.com/1.101.0/linux-x64/stable
+          tar -xzf "$RUNNER_TEMP/vscode.tar.gz" -C "$RUNNER_TEMP"
+          echo "CODE_BIN=$RUNNER_TEMP/VSCode-linux-x64/bin/code" >>"$GITHUB_ENV"
+      - run: bash tools/verify-noctan-packages.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: noctan-packages
+          path: dist/noctan/
+          retention-days: 14

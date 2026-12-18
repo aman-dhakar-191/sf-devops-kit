@@ -54,6 +54,20 @@ it really came from that org. Turn the watch off with `"noctan.watch.outsideChan
 | `noctan.watch.outsideChanges` | `ask` | `ask` or `off`. |
 | `noctan.watch.quietMs` | `1500` | How long the folder must be quiet before a batch is looked at. |
 
+## Install
+
+Needs VS Code 1.101 or later. The extension isn't on the Marketplace: get
+`noctan-vscode-<version>.vsix` from the newest `noctan-v*` release on the
+[Releases page](https://github.com/aman-dhakar-191/sf-devops-kit/releases), then in VS Code open **Extensions**, the **...** menu,
+**Install from VSIX...** and pick the file. From a terminal:
+
+```
+code --install-extension noctan-vscode-0.1.0.vsix
+```
+
+Everything the extension needs is inside the file. It doesn't need the sf plugin, but it
+uses the orgs you have logged in to with the Salesforce CLI.
+
 ## Develop
 
 From the repository root:

@@ -1,0 +1,123 @@
+# Releases the noctan sf plugin and VS Code extension as files on a GitHub release, for
+# people to install from file. Nothing goes to npm or the VS Code Marketplace.
+#
+# The tag is noctan-v<version>, with the version from packages/plugin/package.json (the
+# extension must have the same version). It never touches the Action's v1 / v1.x.y tags.
+#
+# Start it either way:
+# - Actions > noctan release > Run workflow (creates the tag on the chosen ref), or
+# - push a noctan-v<version> tag.
+# How to use it: docs/releasing.md
+name: noctan release
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or commit to release
+        type: string
+        default: main
+      prerelease:
+        description: Mark it as a pre-release
+        type: boolean
+        default: true
+  push:
+    tags: ['noctan-v*']
+
+permissions:
+  contents: write # create the tag and the release
+
+concurrency:
+  group: noctan-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'push' && github.ref || inputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Work out the tag
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          PUSHED_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          plugin="$(node -p "require('./packages/plugin/package.json').version")"
+          ext="$(node -p "require('./packages/vscode/package.json').version")"
+          if [[ "$plugin" != "$ext" ]]; then
+            echo "::error::packages/plugin is $plugin but packages/vscode is $ext. Give them the same version."
+            exit 1
+          fi
+          tag="noctan-v$plugin"
+          if [[ "$EVENT" == "push" ]]; then
+            if [[ "$PUSHED_TAG" != "$tag" ]]; then
+              echo "::error::Tag $PUSHED_TAG doesn't match the package version ($tag)."
+              exit 1
+            fi
+          elif git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "::error::Tag $tag already exists. Bump the version in packages/plugin and packages/vscode first."
+            exit 1
+          fi
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+          echo "version=$plugin" >>"$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+
+      - run: npm install --no-audit --no-fund
+      - run: npm run build
+      - run: npm run test:packages
+      - run: bash tools/package-noctan.sh
+      - name: Get the Salesforce CLI and VS Code to install into
+        run: |
+          set -euo pipefail
+          npm install --global @salesforce/cli --no-audit --no-fund
+          curl -fsSL -o "$RUNNER_TEMP/vscode.tar.gz" https://update.code.visualstudio.com/1.101.0/linux-x64/stable
+          tar -xzf "$RUNNER_TEMP/vscode.tar.gz" -C "$RUNNER_TEMP"
+          echo "CODE_BIN=$RUNNER_TEMP/VSCode-linux-x64/bin/code" >>"$GITHUB_ENV"
+      - run: bash tools/verify-noctan-packages.sh
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          SHA: ${{ steps.version.outputs.sha }}
+          PRERELEASE: ${{ github.event_name == 'push' || inputs.prerelease }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          plugin="noctan-sf-plugin-$VERSION.tgz"
+          vsix="noctan-vscode-$VERSION.vsix"
+          base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG"
+          cat >"$RUNNER_TEMP/notes.md" <<NOTES
+          Install files for the noctan sf plugin and VS Code extension. Not on npm or the VS Code Marketplace.
+
+          **sf plugin** (needs Node 22+, git and the Salesforce CLI):
+
+          \`\`\`
+          sf plugins install $base/$plugin
+          \`\`\`
+
+          Or download the file and run \`sf plugins install file:///full/path/to/$plugin\`. sf asks you to confirm because the plugin isn't signed. Then run \`sf noctan --help\`.
+
+          **VS Code extension** (needs VS Code 1.101 or later): download \`$vsix\`, then in VS Code open
+          Extensions, the **...** menu, **Install from VSIX...** and pick the file. Or run
+          \`code --install-extension $vsix\`.
+          NOTES
+          args=(--title "noctan $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest=false)
+          if [[ "$PRERELEASE" == "true" ]]; then args+=(--prerelease); fi
+          # On a manual run the tag doesn't exist yet: --target creates it on the tested commit.
+          if [[ "$EVENT" != "push" ]]; then args+=(--target "$SHA"); fi
+          gh release create "$TAG" "dist/noctan/$plugin" "dist/noctan/$vsix" "${args[@]}" --repo "$GITHUB_REPOSITORY"
+          {
+            echo "### Released $TAG"
+            echo
+            echo "[Release page]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG) with \`$plugin\` and \`$vsix\`."
+          } >>"$GITHUB_STEP_SUMMARY"

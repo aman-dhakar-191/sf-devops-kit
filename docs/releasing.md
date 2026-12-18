@@ -37,6 +37,23 @@ or a 403, open **Settings > Actions > General > Workflow permissions**, choose
 **Read and write permissions** and save. A tag ruleset that blocks `v*` tags would also
 stop it.
 
+## noctan (sf plugin and VS Code extension)
+
+The plugin and extension are released separately from the Action, as files on a GitHub
+release tagged `noctan-v<version>`. That tag never matches the `vX.Y.Z` search above, and the
+release is not marked Latest, so the Action's releases and `@v1` are untouched. Nothing is
+published to npm or the VS Code Marketplace.
+
+1. Set the same `version` in `packages/plugin/package.json` and `packages/vscode/package.json`.
+2. Open **Actions > noctan release > Run workflow**, leave **ref** as `main` and run it
+   (or push a `noctan-v<version>` tag).
+
+The workflow builds and tests the packages, runs `tools/package-noctan.sh`, installs the plugin
+with the Salesforce CLI and the `.vsix` with VS Code to check both, then creates the tag and a
+pre-release with `noctan-sf-plugin-<version>.tgz` and `noctan-vscode-<version>.vsix`. It stops
+if the tag already exists. Every pull request that touches the packages builds the same files
+(Actions > Packages > the run's `noctan-packages` artifact).
+
 ## GitHub Marketplace
 
 Listing a free action is free. The workflow doesn't publish to the Marketplace: edit the

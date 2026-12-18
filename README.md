@@ -116,7 +116,13 @@ pipeline, [`packages/plugin`](packages/plugin) is an sf CLI plugin that checks t
 teammate's changes before you deploy over them, checks for missing pieces, deploys only what
 changed since your last deploy to that org, and keeps a team activity log.
 [`packages/vscode`](packages/vscode) is the same thing as a VS Code extension, on the same core.
-Neither is published yet.
+Neither is on npm or the Marketplace yet. Install them from the files on a `noctan-v*`
+[release](https://github.com/aman-dhakar-191/sf-devops-kit/releases):
+
+```sh
+sf plugins install https://github.com/aman-dhakar-191/sf-devops-kit/releases/download/noctan-v0.1.0/noctan-sf-plugin-0.1.0.tgz
+code --install-extension noctan-vscode-0.1.0.vsix   # or Extensions > ... > Install from VSIX
+```
 
 ## Requirements
 
@@ -147,6 +153,7 @@ npm run generate    # rebuild the action.yml files and docs/inputs.md after chan
 
 ```sh
 npm install && npm run build && npm run test:packages   # the core package, the sf noctan plugin and the VS Code extension
+bash tools/package-noctan.sh                            # builds dist/noctan/*.tgz and *.vsix to install from file
 ```
 
 The `action.yml` files are generated from one list in `tools/generate-actions.js`.
