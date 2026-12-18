@@ -114,7 +114,9 @@ Useful outputs: `job-id`, `status`, `deploy-type`, `test-level`, `tests-run`, `t
 For teams that work in local git with the Salesforce CLI and have no shared repository or
 pipeline, [`packages/plugin`](packages/plugin) is an sf CLI plugin that checks the org for a
 teammate's changes before you deploy over them, checks for missing pieces, deploys only what
-changed since your last deploy to that org, and keeps a team activity log. Not published yet.
+changed since your last deploy to that org, and keeps a team activity log.
+[`packages/vscode`](packages/vscode) is the same thing as a VS Code extension, on the same core.
+Neither is published yet.
 
 ## Requirements
 
@@ -144,7 +146,7 @@ npm run generate    # rebuild the action.yml files and docs/inputs.md after chan
 ```
 
 ```sh
-npm install && npm run build && npm run test:packages   # the core package and the sf noctan plugin
+npm install && npm run build && npm run test:packages   # the core package, the sf noctan plugin and the VS Code extension
 ```
 
 The `action.yml` files are generated from one list in `tools/generate-actions.js`.
