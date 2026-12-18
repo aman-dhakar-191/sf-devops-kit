@@ -58,7 +58,9 @@ NODE
 plugin_version="$(node -p "require('$plugin/package.json').version")"
 (cd "$plugin" && npm pack --pack-destination "$work" --silent >/dev/null)
 mv "$work"/sf-devops-kit-plugin-*.tgz "$out/noctan-sf-plugin-$plugin_version.tgz"
-if ! tar -tzf "$out/noctan-sf-plugin-$plugin_version.tgz" | grep -q '^package/node_modules/@sf-devops-kit/core/lib/index.js$'; then
+# List to a file first: grep -q stopping early would break the pipe under pipefail.
+tar -tzf "$out/noctan-sf-plugin-$plugin_version.tgz" >"$work/plugin-files.txt"
+if ! grep -qx 'package/node_modules/@sf-devops-kit/core/lib/index.js' "$work/plugin-files.txt"; then
   echo "The plugin tarball does not contain the bundled core." >&2
   exit 1
 fi
