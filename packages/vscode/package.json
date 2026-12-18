@@ -1,0 +1,229 @@
+{
+  "name": "noctan-vscode",
+  "displayName": "noctan",
+  "description": "Stops Salesforce deploys from overwriting a teammate's changes. Check, deploy the delta and keep an activity log, from VS Code.",
+  "version": "0.1.0",
+  "private": true,
+  "publisher": "noctan",
+  "license": "MIT",
+  "type": "module",
+  "main": "./extension.cjs",
+  "engines": {
+    "vscode": "^1.101.0",
+    "node": ">=22"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "salesforce",
+    "sfdx",
+    "deploy",
+    "devops"
+  ],
+  "activationEvents": [
+    "workspaceContains:sfdx-project.json"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "noctan.init",
+        "title": "Set Up in This Project",
+        "category": "noctan",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "noctan.check",
+        "title": "Check Before Deploy",
+        "category": "noctan",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "noctan.deploy",
+        "title": "Deploy with Checks",
+        "category": "noctan",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "noctan.retrieve",
+        "title": "Retrieve from Org",
+        "category": "noctan",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "noctan.baseline",
+        "title": "Record What the Org Has Now (Baseline)",
+        "category": "noctan",
+        "icon": "$(pin)"
+      },
+      {
+        "command": "noctan.log",
+        "title": "Show Activity Log",
+        "category": "noctan",
+        "icon": "$(history)"
+      },
+      {
+        "command": "noctan.selectOrg",
+        "title": "Choose Target Org",
+        "category": "noctan",
+        "icon": "$(organization)"
+      },
+      {
+        "command": "noctan.refresh",
+        "title": "Refresh",
+        "category": "noctan",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "noctan.showOutput",
+        "title": "Show Output",
+        "category": "noctan",
+        "icon": "$(output)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "noctan",
+          "title": "noctan",
+          "icon": "media/noctan.svg"
+        }
+      ]
+    },
+    "views": {
+      "noctan": [
+        {
+          "id": "noctan.status",
+          "name": "Status"
+        },
+        {
+          "id": "noctan.activity",
+          "name": "Activity"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "noctan.status",
+        "contents": "noctan isn't set up in this project yet.\n[Set Up noctan](command:noctan.init)\nIt writes .sf-devops-kit.yml and records what your org has now, so later deploys can spot a teammate's changes.",
+        "when": "noctan.project && !noctan.configured"
+      },
+      {
+        "view": "noctan.status",
+        "contents": "Open a folder with an sfdx-project.json to use noctan.",
+        "when": "!noctan.project"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "noctan.check",
+          "when": "view == noctan.status",
+          "group": "navigation@1"
+        },
+        {
+          "command": "noctan.deploy",
+          "when": "view == noctan.status",
+          "group": "navigation@2"
+        },
+        {
+          "command": "noctan.refresh",
+          "when": "view == noctan.status || view == noctan.activity",
+          "group": "navigation@9"
+        },
+        {
+          "command": "noctan.selectOrg",
+          "when": "view == noctan.status",
+          "group": "more@1"
+        },
+        {
+          "command": "noctan.baseline",
+          "when": "view == noctan.status",
+          "group": "more@2"
+        },
+        {
+          "command": "noctan.log",
+          "when": "view == noctan.activity",
+          "group": "navigation@1"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "noctan.retrieve",
+          "when": "noctan.project",
+          "group": "noctan@1"
+        },
+        {
+          "command": "noctan.baseline",
+          "when": "noctan.project && noctan.configured",
+          "group": "noctan@2"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "noctan.retrieve",
+          "when": "noctan.project",
+          "group": "noctan@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "noctan.refresh",
+          "when": "noctan.project"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "noctan",
+      "properties": {
+        "noctan.targetOrg": {
+          "type": "string",
+          "default": "",
+          "description": "Org alias or username to use. Empty means default-org in .sf-devops-kit.yml, then your sf target org."
+        },
+        "noctan.confirmDeploy": {
+          "type": "boolean",
+          "default": true,
+          "description": "Ask before each deploy, after the checks pass."
+        },
+        "noctan.watch.outsideChanges": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "off"
+          ],
+          "enumDescriptions": [
+            "When source files change on disk outside the editor (for example a retrieve with SFDX: Retrieve Source from Org), offer to record them as in step with the org.",
+            "Don't watch the project folder."
+          ],
+          "default": "ask",
+          "description": "What to do when source files change on disk outside the editor and outside noctan."
+        },
+        "noctan.watch.quietMs": {
+          "type": "number",
+          "default": 1500,
+          "minimum": 200,
+          "description": "How long the folder must be quiet, in milliseconds, before a batch of outside changes is looked at."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "npm run build && node --test test/*.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aman-dhakar-191/sf-devops-kit.git",
+    "directory": "packages/vscode"
+  },
+  "dependencies": {
+    "@salesforce/core": "^9.8.3",
+    "@sf-devops-kit/core": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/vscode": "^1.101.0",
+    "typescript": "^5.9.3"
+  }
+}

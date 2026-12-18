@@ -10,6 +10,13 @@
     "test": "node --test tests/*.test.js && bash tests/e2e.sh",
     "test:unit": "node --test tests/*.test.js",
     "generate": "node tools/generate-actions.js",
-    "check": "node tools/generate-actions.js --check"
-  }
+    "check": "node tools/generate-actions.js --check",
+    "build": "npm run build --workspaces",
+    "test:packages": "npm test --workspaces"
+  },
+  "workspaces": [
+    "packages/core",
+    "packages/plugin",
+    "packages/vscode"
+  ]
 }

@@ -1,0 +1,44 @@
+{
+  "name": "sf-devops-kit-plugin",
+  "version": "0.1.0",
+  "description": "Stops Salesforce deploys from overwriting a teammate's changes. sf CLI plugin: sf noctan check, deploy, retrieve, baseline, log.",
+  "license": "MIT",
+  "type": "module",
+  "main": "lib/index.js",
+  "files": [
+    "lib",
+    "oclif.manifest.json"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "npm run build && node --test test/*.test.js"
+  },
+  "oclif": {
+    "commands": "./lib/commands",
+    "bin": "sf",
+    "topicSeparator": " ",
+    "topics": {
+      "noctan": {
+        "description": "Check deploys for overwrites and missing pieces, deploy the delta, and keep an activity log."
+      }
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aman-dhakar-191/sf-devops-kit.git",
+    "directory": "packages/plugin"
+  },
+  "dependencies": {
+    "@oclif/core": "^5.1.18",
+    "@salesforce/core": "^9.8.3",
+    "@salesforce/sf-plugins-core": "^13.0.15",
+    "@sf-devops-kit/core": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^5.9.3"
+  }
+}
