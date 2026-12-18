@@ -105,7 +105,7 @@ jobs:
           sf plugins install $base/$plugin
           \`\`\`
 
-          sf asks you to confirm because the plugin isn't signed. Then run \`sf noctan --help\`.
+          Or download the file and run \`sf plugins install file:///full/path/to/$plugin\`. sf asks you to confirm because the plugin isn't signed. Then run \`sf noctan --help\`.
 
           **VS Code extension** (needs VS Code 1.101 or later): download \`$vsix\`, then in VS Code open
           Extensions, the **...** menu, **Install from VSIX...** and pick the file. Or run

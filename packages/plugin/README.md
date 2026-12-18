@@ -90,6 +90,9 @@ sf plugins install https://github.com/aman-dhakar-191/sf-devops-kit/releases/dow
 sf noctan --help
 ```
 
+Or download the file and install it from disk, with its full path:
+`sf plugins install file:///path/to/noctan-sf-plugin-0.1.0.tgz`.
+
 sf asks you to confirm because the plugin isn't signed; answer `y`. The core this plugin
 uses is bundled inside the file, so nothing extra is fetched for it. To remove it:
 `sf plugins uninstall sf-devops-kit-plugin`.
