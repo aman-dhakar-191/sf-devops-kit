@@ -177,7 +177,11 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
   }
 
   const requireSetup = async (): Promise<boolean> => {
-    if (runner?.isConfigured()) return true;
+    if (!runner) {
+      void vscode.window.showWarningMessage('Open a folder with an sfdx-project.json to use noctan.');
+      return false;
+    }
+    if (runner.isConfigured()) return true;
     const pick = await vscode.window.showWarningMessage('noctan is not set up in this project yet.', 'Set Up');
     if (pick === 'Set Up') await vscode.commands.executeCommand('noctan.init');
     return false;
