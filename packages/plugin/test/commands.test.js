@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { Config } from '@oclif/core';
+import { connectOrg } from '../lib/shared.js';
+import { FakeOrg, classFiles, commit, makeProject, writeClass } from '../../core/test/helpers.js';
+
+const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+let config;
+let org;
+
+test.before(async () => {
+  config = await Config.load(pluginRoot);
+  connectOrg.factory = async () => org;
+});
+
+async function run(id, argv) {
+  const out = [];
+  process.exitCode = undefined;
+  let result;
+  let error;
+  const Cmd = await config.findCommand(id).load();
+  const origLog = Cmd.prototype.log;
+  Cmd.prototype.log = function (msg = '') {
+    out.push(String(msg));
+  };
+  try {
+    result = await Cmd.run(argv, config);
+  } catch (e) {
+    error = e;
+  } finally {
+    Cmd.prototype.log = origLog;
+  }
+  const code = process.exitCode;
+  process.exitCode = undefined;
+  return { result, error, code, out: out.join('\n') };
+}
+
+function project() {
+  const root = makeProject();
+  writeClass(root, 'Foo', 'public class Foo {\n  public Integer a() { return 1; }\n}');
+  writeClass(root, 'FooTest', '@isTest private class FooTest { @isTest static void t() { new Foo().a(); } }');
+  commit(root, 'first');
+  process.chdir(root);
+  org = new FakeOrg();
+  org.clock = Date.now();
+  return root;
+}
+
+test('the six commands load under the noctan topic', () => {
+  const ids = config.commands.map((c) => c.id).sort();
+  assert.deepEqual(ids, ['noctan:baseline', 'noctan:check', 'noctan:deploy', 'noctan:init', 'noctan:log', 'noctan:retrieve']);
+  assert.ok(config.topics.find((t) => t.name === 'noctan'));
+});
+
+test('init, deploy, a blocked check, retrieve and log, end to end', async () => {
+  const root = project();
+  const i = await run('noctan:init', ['-o', 'uat', '--production-org', 'prod']);
+  assert.equal(i.error, undefined, i.error?.stack);
+  assert.match(readFileSync(path.join(root, '.sf-devops-kit.yml'), 'utf8'), /default-org: uat/);
+  commit(root, 'setup');
+
+  const d = await run('noctan:deploy', []);
+  assert.equal(d.error, undefined, d.error?.stack);
+  assert.equal(d.code, undefined);
+  assert.equal(d.result.deployed, true);
+  assert.match(d.out, /Deployed \(job/);
+
+  writeClass(root, 'Foo', 'public class Foo {\n  public Integer a() { return 2; }\n}');
+  commit(root, 'mine');
+  org.put('ApexClass:Foo', classFiles('Foo', 'public class Foo {\n  public Integer a() { return 3; }\n}'));
+  const c = await run('noctan:check', ['-o', 'uat']);
+  assert.equal(c.code, 1);
+  assert.match(c.out, /✗ Overwrite: Foo \(ApexClass\)/);
+  assert.equal(c.result.blocking[0].key, 'ApexClass:Foo');
+
+  const blocked = await run('noctan:deploy', ['-o', 'uat']);
+  assert.equal(blocked.code, 1);
+  assert.equal(blocked.result.deployed, false);
+
+  const r = await run('noctan:retrieve', ['-o', 'uat', '-m', 'ApexClass:Foo']);
+  assert.equal(r.error, undefined, r.error?.stack);
+  assert.match(readFileSync(path.join(root, 'force-app/main/default/classes/Foo.cls'), 'utf8'), /return 3/);
+
+  const l = await run('noctan:log', []);
+  assert.match(l.out, /deploy\s+uat\s+Succeeded/);
+  assert.match(l.out, /seen\s+uat\s+ApexClass:Foo changed by Ravi Kumar/);
+  assert.match(l.out, /retrieve/);
+});
+
+test('tool errors exit 2 with a plain message', async () => {
+  project();
+  const r = await run('noctan:check', ['--from', 'no-such-commit']);
+  assert.ok(r.error);
+  assert.equal(r.error.exitCode, 2);
+  assert.match(r.error.message, /no-such-commit/);
+});
+
+test('a connection failure names the org', async () => {
+  project();
+  const saved = connectOrg.factory;
+  connectOrg.factory = async () => {
+    throw new Error('No authorization information found for nope.');
+  };
+  try {
+    const r = await run('noctan:check', ['-o', 'nope']);
+    assert.equal(r.error.exitCode, 2);
+    assert.match(r.error.message, /Could not connect to org 'nope'/);
+  } finally {
+    connectOrg.factory = saved;
+  }
+});

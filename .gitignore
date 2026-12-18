@@ -3,3 +3,6 @@ node_modules/
 .sfdx/
 *.log
 .DS_Store
+packages/*/lib/
+packages/*/oclif.manifest.json
+*.tsbuildinfo

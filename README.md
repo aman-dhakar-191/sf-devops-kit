@@ -109,6 +109,13 @@ Useful outputs: `job-id`, `status`, `deploy-type`, `test-level`, `tests-run`, `t
 `coverage`, `quick-deployable`, `below-coverage`, `deletions-blocked`, `violations`,
 `junit-file`.
 
+## No pipeline? `sf noctan` (preview)
+
+For teams that work in local git with the Salesforce CLI and have no shared repository or
+pipeline, [`packages/plugin`](packages/plugin) is an sf CLI plugin that checks the org for a
+teammate's changes before you deploy over them, checks for missing pieces, deploys only what
+changed since your last deploy to that org, and keeps a team activity log. Not published yet.
+
 ## Requirements
 
 - `actions/checkout` with `fetch-depth: 0`, so the delta can see the base commit.
@@ -134,6 +141,10 @@ Thanks to [jawills/sf-deploy](https://github.com/jawills/sf-deploy) for the idea
 ```sh
 npm test            # unit tests, plus an end-to-end run when the sf CLI with sfdx-git-delta is installed
 npm run generate    # rebuild the action.yml files and docs/inputs.md after changing inputs
+```
+
+```sh
+npm install && npm run build && npm run test:packages   # the core package and the sf noctan plugin
 ```
 
 The `action.yml` files are generated from one list in `tools/generate-actions.js`.
