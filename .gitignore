@@ -6,3 +6,4 @@ node_modules/
 packages/*/lib/
 packages/*/oclif.manifest.json
 *.tsbuildinfo
+dist/

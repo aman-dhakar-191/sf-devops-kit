@@ -7,7 +7,7 @@ shared repository or pipeline. Before each deploy it checks the org for changes 
 made, checks that the pieces your code uses are there, deploys only what changed since your
 last deploy to that org, and keeps a log of every deploy.
 
-> Status: v0.1.0, not published yet. Install from this repository (below).
+> Status: v0.1.0 preview. Not on npm: install it from the file on a GitHub release (below).
 
 ## What it checks
 
@@ -79,12 +79,25 @@ Other keys: `test-fallback`, `tests`, `audit-trail`, `uncommitted` (block or inc
 
 `sf noctan init` adds the private folders to `.gitignore`.
 
-## Install from this repository
+## Install
+
+Needs Node 22+, git, and the Salesforce CLI.
+
+From the newest `noctan-v*` release on the [Releases page](https://github.com/aman-dhakar-191/sf-devops-kit/releases), for example:
+
+```
+sf plugins install https://github.com/aman-dhakar-191/sf-devops-kit/releases/download/noctan-v0.1.0/noctan-sf-plugin-0.1.0.tgz
+sf noctan --help
+```
+
+sf asks you to confirm because the plugin isn't signed; answer `y`. The core this plugin
+uses is bundled inside the file, so nothing extra is fetched for it. To remove it:
+`sf plugins uninstall sf-devops-kit-plugin`.
+
+### From this repository (for development)
 
 ```
 git clone https://github.com/aman-dhakar-191/sf-devops-kit
 cd sf-devops-kit && npm install && npm run build
 sf plugins link packages/plugin
 ```
-
-Needs Node 22+, git, and the Salesforce CLI.
