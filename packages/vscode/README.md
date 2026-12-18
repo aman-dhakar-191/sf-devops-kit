@@ -1,0 +1,72 @@
+# noctan for VS Code
+
+Stops Salesforce deploys from overwriting a teammate's changes, from inside VS Code.
+
+The same checks as `sf noctan`, on the same core package: before each deploy it checks the
+org for changes someone else made, checks that the pieces your code uses are there, deploys
+only what changed since your last deploy to that org, and keeps a log of every deploy.
+
+> Status: v0.1.0, a first shell. Not on the Marketplace. The org calls (deploy, retrieve,
+> org dates, Setup Audit Trail, dependency lookup) come from the core and have only been tested
+> against a fake org so far.
+
+## What you get
+
+| Part | What it does |
+|---|---|
+| **noctan sidebar: Status** | The org you're working with, your last deploy to it (where the next delta starts), the last check with each problem, and components changed outside noctan. |
+| **noctan sidebar: Activity** | The activity log, newest first: every command, plus changes seen in the org that were made outside the tool. |
+| **Problems** | An overwrite goes on the component's file; a missing piece goes on the line that uses it. |
+| **Folder watch** | When source files change on disk outside the editor and outside noctan (for example `SFDX: Retrieve Source from Org`), it offers to record those components as in step with the org, so the overwrite guard's baseline stays current. |
+
+## Commands
+
+| Command palette | Same as |
+|---|---|
+| `noctan: Set Up in This Project` | `sf noctan init` |
+| `noctan: Check Before Deploy` | `sf noctan check` |
+| `noctan: Deploy with Checks` | `sf noctan deploy` (asks first; offers Validate Only) |
+| `noctan: Retrieve from Org` | `sf noctan retrieve` (also on files and folders in the explorer) |
+| `noctan: Record What the Org Has Now (Baseline)` | `sf noctan baseline` |
+| `noctan: Show Activity Log` | `sf noctan log --org` |
+| `noctan: Choose Target Org` | picks the org for this workspace |
+
+The org comes from, in order: the one you chose with **Choose Target Org**, the
+`noctan.targetOrg` setting, `default-org` in `.sf-devops-kit.yml`, then your `sf` target org.
+Logins are the ones the `sf` CLI already has; the extension doesn't log in for you.
+
+When a deploy is blocked by an overwrite, you can retrieve the org's copy and merge, or deploy
+over it after a second confirmation. The activity log records that you allowed it.
+
+## How the folder watch decides
+
+A file change counts as "outside noctan" when it is in a source folder, it wasn't an editor
+save, noctan didn't write it, git didn't write it (HEAD didn't move), and the file now differs
+from HEAD. Recording only tells the guard you have the org's copy, so record a change only when
+it really came from that org. Turn the watch off with `"noctan.watch.outsideChanges": "off"`.
+
+## Settings
+
+| Setting | Default | |
+|---|---|---|
+| `noctan.targetOrg` | empty | Org alias or username. |
+| `noctan.confirmDeploy` | `true` | Ask before each deploy, after the checks pass. |
+| `noctan.watch.outsideChanges` | `ask` | `ask` or `off`. |
+| `noctan.watch.quietMs` | `1500` | How long the folder must be quiet before a batch is looked at. |
+
+## Develop
+
+From the repository root:
+
+```
+npm install
+npm run build
+npm test --workspace packages/vscode
+```
+
+To try it, open `packages/vscode` in VS Code and press F5. That opens a second window with
+the extension loaded; open a Salesforce DX project there.
+
+VS Code loads extensions with `require()`, so `extension.cjs` is a small shim that loads the
+ES module build in `lib/` and hands it the `vscode` API. The core needs Node 22, which VS Code
+ships from 1.101.

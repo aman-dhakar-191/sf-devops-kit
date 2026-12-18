@@ -1,0 +1,251 @@
+// What the sidebar shows, as plain data. The extension turns these nodes into tree items.
+import type { ActivityEntry, CheckResult, DeployResult, Finding } from '@sf-devops-kit/core';
+
+export type Node = {
+  id: string;
+  label: string;
+  description?: string;
+  tooltip?: string;
+  /** A codicon name, such as shield or cloud-upload. */
+  icon?: string;
+  /** A theme color id for the icon, such as errorForeground. */
+  color?: string;
+  command?: { command: string; title: string; arguments?: unknown[] };
+  contextValue?: string;
+  children?: Node[];
+  expanded?: boolean;
+};
+
+export type LastRun = { action: 'check' | 'deploy'; at: string; result: CheckResult | DeployResult; org?: string };
+
+export type StatusInput = {
+  configured: boolean;
+  configError?: string;
+  org?: string;
+  orgSource: 'picked' | 'config' | 'sf';
+  entries: ActivityEntry[];
+  chain?: { ok: boolean; brokenAt?: number; reason?: string };
+  lastRun?: LastRun;
+  running?: string;
+  /** Components changed on disk outside noctan and not yet recorded. */
+  outside?: string[];
+  /** Opens a component's file, when it has one. */
+  openFor?: (key: string) => Node['command'] | undefined;
+  now?: Date;
+};
+
+const short = (sha?: string) => (sha ? sha.slice(0, 7) : '');
+
+export function ago(iso: string, now = new Date()): string {
+  const s = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 1000));
+  if (s < 60) return 'just now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} h ago`;
+  const d = Math.round(h / 24);
+  if (d < 30) return `${d} day${d === 1 ? '' : 's'} ago`;
+  return iso.slice(0, 10);
+}
+
+function when(iso: string): string {
+  return iso.replace('T', ' ').replace(/\.\d+Z$/, 'Z');
+}
+
+/** Does this entry belong to the org the user is working with? */
+function forOrg(e: ActivityEntry, org?: string): boolean {
+  if (!org) return true;
+  const o = org.toLowerCase();
+  return [e.alias, e.user].some((v) => v && v.toLowerCase() === o) || !e.alias;
+}
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
+function findingNode(f: Finding, i: number, blocking: boolean, openFor?: StatusInput['openFor']): Node {
+  return {
+    id: `finding:${i}:${f.key || f.message}`,
+    label: f.message,
+    description: f.detail ? f.detail.split('\n')[0] : undefined,
+    tooltip: [f.message, f.detail, f.hint].filter(Boolean).join('\n\n'),
+    icon: blocking ? 'error' : f.kind === 'note' ? 'info' : 'warning',
+    color: blocking ? 'errorForeground' : f.kind === 'note' ? undefined : 'list.warningForeground',
+    command: f.key ? openFor?.(f.key) : undefined,
+    contextValue: f.kind === 'overwrite' ? 'noctan.finding.overwrite' : 'noctan.finding',
+  };
+}
+
+export function statusNodes(s: StatusInput): Node[] {
+  const now = s.now || new Date();
+  const nodes: Node[] = [];
+  if (s.running) nodes.push({ id: 'running', label: s.running, icon: 'sync~spin' });
+  if (s.configError) nodes.push({ id: 'config-error', label: '.sf-devops-kit.yml has a problem', description: s.configError, tooltip: s.configError, icon: 'error', color: 'errorForeground' });
+
+  nodes.push({
+    id: 'org',
+    label: 'Org',
+    description: s.org ? `${s.org}${s.orgSource === 'config' ? ' (default-org)' : ''}` : 'your sf default org',
+    tooltip: 'Click to choose the org noctan checks and deploys to.',
+    icon: 'organization',
+    command: { command: 'noctan.selectOrg', title: 'Choose Target Org' },
+  });
+
+  const mine = s.entries.filter((e) => forOrg(e, s.org));
+  const lastDeploy = [...mine].reverse().find((e) => e.action === 'deploy' && e.status === 'Succeeded' && !e.checkOnly);
+  nodes.push(
+    lastDeploy
+      ? {
+          id: 'last-deploy',
+          label: 'Last deploy',
+          description: `${ago(lastDeploy.at, now)}, ${plural((lastDeploy.components || []).length, 'component')}, ${short(lastDeploy.to)}${lastDeploy.dirty ? '+uncommitted' : ''}`,
+          tooltip: `${when(lastDeploy.at)} to ${lastDeploy.alias || 'the org'} by ${lastDeploy.user || 'unknown'}\nCommit ${lastDeploy.to}\n\nThe next delta starts here.`,
+          icon: 'cloud-upload',
+        }
+      : { id: 'last-deploy', label: 'Last deploy', description: 'none yet: the next deploy sends the whole source', icon: 'cloud-upload' },
+  );
+
+  if (s.lastRun) {
+    const r = s.lastRun.result;
+    const nBlock = r.blocking.length;
+    const warnings = r.warnings.filter((w) => w.kind !== 'note');
+    const d = r as DeployResult;
+    let state: string;
+    if (s.lastRun.action === 'deploy' && 'deployed' in d && !nBlock) {
+      if (d.outcome && !d.outcome.success) state = `${d.checkOnly ? 'validation' : 'deploy'} failed`;
+      else if (d.outcome) state = d.checkOnly ? 'validated' : 'deployed';
+      else state = d.dryRun ? 'dry run' : 'nothing to deploy';
+    } else state = nBlock ? `blocked: ${plural(nBlock, 'problem')}` : 'clean';
+    const children = [
+      ...r.blocking.map((f, i) => findingNode(f, i, true, s.openFor)),
+      ...r.warnings.map((f, i) => findingNode(f, i + r.blocking.length, false, s.openFor)),
+    ];
+    nodes.push({
+      id: 'last-run',
+      label: s.lastRun.action === 'deploy' ? 'Last deploy run' : 'Last check',
+      description: `${state}, ${plural(warnings.length, 'warning')}, ${ago(s.lastRun.at, now)}`,
+      tooltip: `${Object.values(r.deploy).flat().length} to deploy, ${Object.values(r.destroy).flat().length} to delete${r.tests.testLevel ? `\nTests: ${r.tests.testLevel}` : ''}`,
+      icon: nBlock || (d.outcome && !d.outcome.success) ? 'error' : 'pass',
+      color: nBlock || (d.outcome && !d.outcome.success) ? 'errorForeground' : 'testing.iconPassed',
+      children,
+      expanded: nBlock > 0,
+    });
+  } else {
+    const last = [...mine].reverse().find((e) => e.action === 'check' || e.action === 'deploy');
+    if (last) {
+      const blocking = last.blocking || [];
+      nodes.push({
+        id: 'last-run',
+        label: last.action === 'deploy' ? 'Last deploy run' : 'Last check',
+        description: `${(last.status || '').toLowerCase()}, ${ago(last.at, now)}`,
+        tooltip: `From the activity log: ${when(last.at)} by ${last.user || 'unknown'}`,
+        icon: last.status === 'Blocked' || last.status === 'Failed' || last.status === 'Error' ? 'error' : 'pass',
+        children: blocking.map((m, i) => ({ id: `logged-block:${i}`, label: m, icon: 'error', color: 'errorForeground' })),
+      });
+    }
+  }
+
+  if (s.outside?.length) {
+    nodes.push({
+      id: 'outside',
+      label: `${plural(s.outside.length, 'component')} changed outside noctan`,
+      description: 'click to record as in step',
+      tooltip: `${s.outside.join('\n')}\n\nThese changed on disk outside the editor, as a retrieve does. Record them only if they came from ${s.org || 'this org'}.`,
+      icon: 'cloud-download',
+      color: 'list.warningForeground',
+      command: { command: 'noctan.baseline', title: 'Record as in step', arguments: [{ keys: s.outside }] },
+    });
+  }
+
+  if (s.chain && !s.chain.ok) {
+    nodes.push({
+      id: 'chain',
+      label: 'Activity log was changed by hand',
+      description: s.chain.brokenAt ? `at line ${s.chain.brokenAt}` : s.chain.reason,
+      tooltip: s.chain.reason,
+      icon: 'warning',
+      color: 'list.warningForeground',
+    });
+  }
+  return nodes;
+}
+
+const ICONS: Record<string, string> = {
+  init: 'gear',
+  check: 'shield',
+  deploy: 'cloud-upload',
+  retrieve: 'cloud-download',
+  baseline: 'pin',
+  log: 'history',
+  'seen-in-org': 'eye',
+};
+
+/** One line per entry, for the output channel. Same shape as `sf noctan log`. */
+export function activityLine(e: ActivityEntry): string {
+  const at = when(e.at);
+  const who = e.changedBy || e.user || '';
+  const where = e.alias || '';
+  switch (e.action) {
+    case 'seen-in-org':
+      return `${at}  seen      ${where}  ${e.component || e.detail || ''} changed by ${who} at ${e.changedAt || '?'} (${e.source})`;
+    case 'deploy':
+      return `${at}  ${e.checkOnly ? 'validate' : 'deploy  '}  ${where}  ${e.status}  ${(e.components || []).length} component(s), ${(e.deleted || []).length} deleted  ${short(e.to)}${e.dirty ? '+uncommitted' : ''}  by ${who}${e.overrides?.length ? `  [${e.overrides.join(', ')}]` : ''}`;
+    default:
+      return `${at}  ${e.action.padEnd(9)} ${where}  ${e.status || ''}  ${e.message || (e.components || []).join(', ')}  by ${who}`;
+  }
+}
+
+function activityLabel(e: ActivityEntry): string {
+  const org = e.alias || 'the org';
+  switch (e.action) {
+    case 'deploy':
+      if (e.status === 'Succeeded') return `${e.checkOnly ? 'Validated on' : 'Deployed to'} ${org}`;
+      if (e.status === 'Blocked') return `Deploy to ${org} blocked`;
+      if (e.status === 'DryRun') return `Dry run on ${org}`;
+      if (e.status === 'NothingToDeploy') return `Nothing to deploy to ${org}`;
+      return `${e.checkOnly ? 'Validation' : 'Deploy'} to ${org} ${(e.status || 'failed').toLowerCase()}`;
+    case 'check':
+      return `Check on ${org}: ${(e.status || '').toLowerCase()}`;
+    case 'retrieve':
+      return `Retrieved from ${org}`;
+    case 'baseline':
+      return `Baseline of ${org}`;
+    case 'init':
+      return 'Set up';
+    case 'log':
+      return `Read ${org} for outside changes`;
+    case 'seen-in-org':
+      return `Seen in ${org}: ${e.component || e.detail || 'a change'}`;
+    default:
+      return e.action;
+  }
+}
+
+/** The activity log, newest first. */
+export function activityNodes(entries: ActivityEntry[], now = new Date(), limit = 200): Node[] {
+  const out: Node[] = [];
+  for (let i = entries.length - 1; i >= 0 && out.length < limit; i--) {
+    const e = entries[i];
+    const bad = e.status === 'Blocked' || e.status === 'Failed' || e.status === 'Error';
+    const who = e.action === 'seen-in-org' ? e.changedBy : e.user;
+    const parts: string[] = [];
+    if (e.components?.length) parts.push(plural(e.components.length, 'component'));
+    if (e.deleted?.length) parts.push(`${e.deleted.length} deleted`);
+    out.push({
+      id: `activity:${i}:${e.at}`,
+      label: activityLabel(e),
+      description: [ago(e.action === 'seen-in-org' && e.changedAt ? e.changedAt : e.at, now), who, ...parts].filter(Boolean).join(', '),
+      tooltip: [
+        activityLine(e),
+        e.components?.length ? `\nComponents:\n${e.components.join('\n')}` : '',
+        e.blocking?.length ? `\nBlocked by:\n${e.blocking.join('\n')}` : '',
+        e.message ? `\n${e.message}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      icon: ICONS[e.action] || 'circle-outline',
+      color: bad ? 'errorForeground' : e.action === 'seen-in-org' ? 'list.warningForeground' : undefined,
+    });
+  }
+  return out;
+}
