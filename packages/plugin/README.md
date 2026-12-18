@@ -87,4 +87,4 @@ cd sf-devops-kit && npm install && npm run build
 sf plugins link packages/plugin
 ```
 
-Needs Node 20+, git, and the Salesforce CLI.
+Needs Node 22+, git, and the Salesforce CLI.
