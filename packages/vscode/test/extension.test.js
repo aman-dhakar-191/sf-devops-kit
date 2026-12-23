@@ -192,7 +192,7 @@ test('the org picker stores the choice for this workspace', async () => {
 
 test('a running deploy shows live status, and a failed one puts its errors on the files', async () => {
   const { root, org } = project();
-  const s = await start(root, org, { quickPick: [() => []], input: [''], info: ['Deploy'] });
+  const s = await start(root, org, { quickPick: [() => []], input: [''], info: [undefined, 'Deploy'] });
   await s.run('noctan.init');
   const failures = [
     { kind: 'component', type: 'ApexClass', name: 'Foo', fileName: 'classes/Foo.cls', line: 2, column: 3, message: 'Missing ;' },
