@@ -146,4 +146,20 @@ test('update installs the newest noctan release, and only when it is newer', asy
   const done = await run('noctan:update', []);
   assert.equal(done.result.updated, true);
   assert.deepEqual(installed, ['https://example.test/99.0.0.tgz']);
+
+  // With an extension file in the release, a skipped extension says why.
+  updater.fetch = async () => ({
+    ok: true,
+    json: async () => [{ tag_name: 'noctan-v99.0.0', assets: [
+      { name: 'noctan-sf-plugin-99.0.0.tgz', browser_download_url: 'https://example.test/99.0.0.tgz' },
+      { name: 'noctan-vscode-99.0.0.vsix', browser_download_url: 'https://example.test/99.0.0.vsix' },
+    ] }],
+  });
+  const unlisted = await run('noctan:update', []);
+  assert.match(unlisted.out, /extension not updated: the "code" command does not list it/);
+  updater.hasExtension = async () => { throw new Error("'code' is not recognized"); };
+  const noCode = await run('noctan:update', []);
+  assert.match(noCode.out, /extension not updated: 'code' is not recognized/);
+  assert.match(noCode.out, /99\.0\.0\.vsix/);
+  assert.equal(noCode.result.extensionUpdated, false);
 });

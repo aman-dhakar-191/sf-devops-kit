@@ -25,13 +25,9 @@ export const updater = {
     await config.runCommand('plugins:install', [url]);
   },
 
-  hasExtension: async (): Promise<boolean> => {
-    try {
-      return (await code(['--list-extensions'])).toLowerCase().split(/\r?\n/).includes(EXTENSION);
-    } catch {
-      return false;
-    }
-  },
+  /** Throws when the "code" command does not run, so the caller can say why. */
+  hasExtension: async (): Promise<boolean> =>
+    (await code(['--list-extensions'])).toLowerCase().split(/\r?\n/).includes(EXTENSION),
 
   installExtension: async (url: string): Promise<void> => {
     const res = await updater.fetch(url);
