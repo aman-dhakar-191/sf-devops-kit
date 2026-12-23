@@ -2,7 +2,7 @@
 # Checks the files that tools/package-noctan.sh built in dist/noctan/.
 #
 # Always: the .vsix holds the extension and every module it loads, and the plugin tarball
-# holds the bundled core.
+# holds the core.
 # When CODE_BIN points at a VS Code `code` binary: installs the .vsix into a throwaway profile.
 # When the `sf` CLI is on PATH: installs the plugin tarball and runs `sf noctan --help`.
 set -euo pipefail
@@ -35,11 +35,15 @@ echo "$(unzip -l "$vsix" | tail -n 1 | awk '{print $2}') files, $(du -h "$vsix" 
 echo "== plugin tarball contents"
 mkdir "$tmp/plugin"
 tar -xzf "$plugin_tgz" -C "$tmp/plugin"
-[[ -f "$tmp/plugin/package/node_modules/@sf-devops-kit/core/lib/index.js" ]] || { echo "The core is not bundled in the plugin tarball" >&2; exit 1; }
+[[ -f "$tmp/plugin/package/lib/core/index.js" ]] || { echo "The core is not in the plugin tarball" >&2; exit 1; }
+if grep -rEl "['\"]@sf-devops-kit/core['\"]" "$tmp/plugin/package/lib"; then
+  echo "These files still import @sf-devops-kit/core, which the tarball does not carry as a package." >&2
+  exit 1
+fi
 node -e "
   const p = require(process.argv[1]);
-  if (!p.bundleDependencies || !p.bundleDependencies.includes('@sf-devops-kit/core')) throw new Error('core is not a bundled dependency');
-  console.log(p.name + ' ' + p.version + ', bundles ' + p.bundleDependencies.join(', '));
+  if (p.dependencies['@sf-devops-kit/core'] || p.bundleDependencies) throw new Error('the core must not be a separate package');
+  console.log(p.name + ' ' + p.version + ', core in lib/core');
 " "$tmp/plugin/package/package.json"
 
 if [[ -n "${CODE_BIN:-}" ]]; then
@@ -70,6 +74,30 @@ if command -v sf >/dev/null 2>&1; then
   sf noctan update --help >/dev/null
   echo "sf noctan works from the URL install"
   sf plugins uninstall sf-devops-kit-plugin
+
+  # On top of an older release, which is how people upgrade.
+  want="$(basename "$plugin_tgz" .tgz)"
+  want="${want#noctan-sf-plugin-}"
+  data="${SF_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/sf}"
+  releases=https://github.com/aman-dhakar-191/sf-devops-kit/releases/download
+  for from in 0.1.1 0.2.0 0.2.1; do
+    echo "== upgrading from $from to $want"
+    echo y | sf plugins install "$releases/noctan-v$from/noctan-sf-plugin-$from.tgz"
+    echo y | sf plugins install "$url"
+    # sf colours the version, so take the colour codes out before matching.
+    listed="$(sf plugins | sed 's/\x1b\[[0-9;]*m//g')"
+    echo "$listed"
+    help="$(sf noctan backup --help 2>&1; sf noctan update --help 2>&1)" || true
+    if ! grep -q "sf-devops-kit-plugin $want" <<<"$listed" || grep -q 'does not provide an export' <<<"$help"; then
+      echo "Upgrading from $from left the plugin broken." >&2
+      sed -n '1,30p' <<<"$help" >&2
+      find "$data" -path '*sf-devops-kit*' -name package.json -not -path '*/node_modules/*/node_modules/*/node_modules/*' |
+        while read -r f; do echo "$f $(node -p "require(process.argv[1]).version" "$f")" >&2; done
+      cat "$data/package.json" >&2
+      exit 1
+    fi
+    sf plugins uninstall sf-devops-kit-plugin
+  done
 
   # From the file on disk.
   if echo y | sf plugins install "file://$plugin_tgz"; then
