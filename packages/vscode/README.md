@@ -6,7 +6,7 @@ The same checks as `sf noctan`, on the same core package: before each deploy it 
 org for changes someone else made, checks that the pieces your code uses are there, deploys
 only what changed since your last deploy to that org, and keeps a log of every deploy.
 
-> Status: v0.1.1, a first shell. Not on the Marketplace. The org calls (deploy, retrieve,
+> Status: v0.2.0, preview. Not on the Marketplace. The org calls (deploy, retrieve,
 > org dates, Setup Audit Trail, dependency lookup) come from the core and have only been tested
 > against a fake org so far.
 
@@ -30,6 +30,9 @@ only what changed since your last deploy to that org, and keeps a log of every d
 | `noctan: Retrieve from Org` | `sf noctan retrieve` (also on files and folders in the explorer) |
 | `noctan: Record What the Org Has Now (Baseline)` | `sf noctan baseline` |
 | `noctan: Show Activity Log` | `sf noctan log --org` |
+| `noctan: Back Up Now` | `sf noctan backup` |
+| `noctan: Choose What to Back Up` | `sf noctan backup -m ... --save` |
+| `noctan: Add to Backup` | on files and folders in the explorer |
 | `noctan: Choose Target Org` | picks the org for this workspace |
 
 The org comes from, in order: the one you chose with **Choose Target Org**, the
@@ -38,6 +41,37 @@ Logins are the ones the `sf` CLI already has; the extension doesn't log in for y
 
 When a deploy is blocked by an overwrite, you can retrieve the org's copy and merge, or deploy
 over it after a second confirmation. The activity log records that you allowed it.
+
+## Backups
+
+Choose what to back up (`ApexClass:*` takes every class, or pick single components), then use
+**Back Up Now** or a schedule. Each run keeps a dated copy of the org's version in
+`.sf-devops-kit/backups/<org>/`, the newest 30 per org, which git ignores. The choice is in
+`.sf-devops-kit/backup.json`; commit it to share it.
+
+A backup also updates your source, but a local file is replaced only when it still has the text
+it had the last time it matched the org. Files you changed (committed or not), deleted, or have
+unsaved in the editor are left alone, and the Status view lists them; click one to compare it
+with the org's copy. If one file of a component is left, the whole component is left. Nothing is
+ever deleted. The first time, a file that already differs is left, because noctan can't tell
+whose change it is. Profiles, translations and single custom labels are only copied, never
+written to your source, because the org returns them incomplete.
+
+| Trigger | Setting |
+|---|---|
+| Every N minutes | `noctan.backup.everyMinutes` |
+| Once a day | `noctan.backup.dailyAt`, such as `18:30` |
+| On opening the project | `noctan.backup.onOpen` |
+| Before a deploy (copy only) | `noctan.backup.beforeDeploy` |
+
+Set `noctan.backup.updateLocal` to `false` to only keep copies.
+
+**Schedules run only while VS Code is open.** To back up while it is closed, install the sf
+plugin and let Windows Task Scheduler run it, for example every day at 18:30:
+
+```
+schtasks /create /tn "noctan backup" /sc daily /st 18:30 /tr "cmd /c cd /d C:\path\to\project && sf noctan backup -o uat"
+```
 
 ## How the folder watch decides
 
@@ -63,7 +97,7 @@ Needs VS Code 1.101 or later. The extension isn't on the Marketplace: get
 **Install from VSIX...** and pick the file. From a terminal:
 
 ```
-code --install-extension noctan-vscode-0.1.1.vsix
+code --install-extension noctan-vscode-0.2.0.vsix
 ```
 
 Everything the extension needs is inside the file. It doesn't need the sf plugin, but it

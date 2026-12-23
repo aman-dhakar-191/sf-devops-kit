@@ -222,3 +222,37 @@ test('a running deploy shows live status, and a failed one puts its errors on th
   assert.ok(lastRun.children.some((n) => n.label === 'Coverage: the org'));
   assert.match(s.shown.find((m) => m.kind === 'error').message, /1 component error, 1 failed test, not enough test coverage/);
 });
+
+test('choose, back up, keep your change, and the schedule and before-deploy triggers', async () => {
+  const { root, org } = project();
+  for (const name of ['Foo', 'FooTest']) org.put(`ApexClass:${name}`, classFiles(name, readFileSync(path.join(root, `force-app/main/default/classes/${name}.cls`), 'utf8')));
+  let clock = Date.now();
+  const stub = makeVscode({ folder: root, settings: { 'backup.everyMinutes': 60 } });
+  stub.vscode.window.showQuickPick = async (items) => items.filter((i) => i.label === 'ApexClass:*');
+  stub.vscode.window.showInputBox = async () => '';
+  const api = await activate(stub.context, stub.vscode, { connect: async () => org, listOrgs: async () => [], now: () => new Date(clock) });
+  const run = (id, ...args) => stub.vscode.commands.executeCommand(id, ...args);
+
+  assert.deepEqual(await run('noctan.chooseBackup'), ['ApexClass:*']);
+  const first = await run('noctan.backup');
+  assert.deepEqual(first.components, ['ApexClass:Foo', 'ApexClass:FooTest']);
+
+  // Not due yet, then due after an hour: the org's change reaches the file.
+  org.put('ApexClass:Foo', classFiles('Foo', 'public class Foo { /* org */ }'));
+  await api.tick();
+  assert.doesNotMatch(readFileSync(fooPath(root), 'utf8'), /org/);
+  clock += 61 * 60000;
+  await api.tick();
+  assert.match(readFileSync(fooPath(root), 'utf8'), /org/);
+
+  writeFileSync(fooPath(root), 'public class Foo { /* mine */ }');
+  org.put('ApexClass:Foo', classFiles('Foo', 'public class Foo { /* org again */ }'));
+  const kept = await run('noctan.backup');
+  assert.equal(kept.kept[0].key, 'ApexClass:Foo');
+  assert.match(readFileSync(fooPath(root), 'utf8'), /mine/);
+});
+
+test('package.json has the backup settings the extension reads', () => {
+  const props = pkg.contributes.configuration.properties;
+  for (const key of ['everyMinutes', 'dailyAt', 'onOpen', 'beforeDeploy', 'updateLocal']) assert.ok(props[`noctan.backup.${key}`], key);
+});

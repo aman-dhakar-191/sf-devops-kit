@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { Config } from '@oclif/core';
 import { connectOrg } from '../lib/shared.js';
+import { updater } from '../lib/updater.js';
 import { FakeOrg, classFiles, commit, makeProject, writeClass } from '../../core/test/helpers.js';
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -49,9 +50,9 @@ function project() {
   return root;
 }
 
-test('the six commands load under the noctan topic', () => {
+test('the commands load under the noctan topic', () => {
   const ids = config.commands.map((c) => c.id).sort();
-  assert.deepEqual(ids, ['noctan:baseline', 'noctan:check', 'noctan:deploy', 'noctan:init', 'noctan:log', 'noctan:retrieve']);
+  assert.deepEqual(ids, ['noctan:backup', 'noctan:baseline', 'noctan:check', 'noctan:deploy', 'noctan:init', 'noctan:log', 'noctan:retrieve', 'noctan:update']);
   assert.ok(config.topics.find((t) => t.name === 'noctan'));
 });
 
@@ -111,4 +112,38 @@ test('a connection failure names the org', async () => {
   } finally {
     connectOrg.factory = saved;
   }
+});
+
+test('backup saves the choice and reports what it did', async () => {
+  const root = project();
+  org.put('ApexClass:Foo', classFiles('Foo', 'public class Foo {\n  public Integer a() { return 1; }\n}'));
+  const b = await run('noctan:backup', ['-o', 'uat', '-m', 'ApexClass:*', '--save']);
+  assert.equal(b.error, undefined, b.error?.stack);
+  assert.match(b.out, /Backed up 1 component/);
+  assert.match(readFileSync(path.join(root, '.sf-devops-kit/backup.json'), 'utf8'), /ApexClass:\*/);
+  const again = await run('noctan:backup', ['-o', 'uat']);
+  assert.equal(again.result.components.length, 1);
+});
+
+test('update installs the newest noctan release, and only when it is newer', async () => {
+  const installed = [];
+  const release = (v) => async () => ({
+    ok: true,
+    json: async () => [{ tag_name: `noctan-v${v}`, assets: [{ name: `noctan-sf-plugin-${v}.tgz`, browser_download_url: `https://example.test/${v}.tgz` }] }],
+  });
+  updater.installPlugin = async (_config, url) => installed.push(url);
+  updater.hasExtension = async () => false;
+
+  updater.fetch = release('0.0.1');
+  const none = await run('noctan:update', []);
+  assert.equal(none.error, undefined, none.error?.stack);
+  assert.match(none.out, /You have the newest/);
+
+  updater.fetch = release('99.0.0');
+  const only = await run('noctan:update', ['--check']);
+  assert.match(only.out, /99\.0\.0 is available/);
+  assert.deepEqual(installed, []);
+  const done = await run('noctan:update', []);
+  assert.equal(done.result.updated, true);
+  assert.deepEqual(installed, ['https://example.test/99.0.0.tgz']);
 });

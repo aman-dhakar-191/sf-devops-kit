@@ -64,7 +64,13 @@ if command -v sf >/dev/null 2>&1; then
   sf plugins --core | grep -i 'sf-devops-kit-plugin' || { echo "sf does not list the plugin" >&2; exit 1; }
   sf noctan --help
   sf noctan check --help >/dev/null
+  sf noctan backup --help >/dev/null
+  sf noctan update --help >/dev/null
   echo "sf noctan works from the URL install"
+  # TEMPORARY, to see update install a real release over this one under the real sf.
+  echo y | sf noctan update --force
+  sf plugins --core | grep -i 'sf-devops-kit-plugin'
+  sf noctan --help >/dev/null
   sf plugins uninstall sf-devops-kit-plugin
 
   # From the file on disk.

@@ -12,7 +12,7 @@ const result = await check({ root: process.cwd(), org, orgLabel: 'uat' });
 console.log(formatCheck(result));
 ```
 
-Operations: `check`, `deploy`, `retrieve`, `takeBaseline`, `init`, `showLog`. Each writes to
+Operations: `check`, `deploy`, `retrieve`, `backup`, `takeBaseline`, `init`, `showLog`. Each writes to
 `.sf-devops-kit/activity.jsonl`. The org is reached only through the `OrgClient` interface
 (`src/org.ts`), so tests and other front ends can pass their own.
 

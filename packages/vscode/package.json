@@ -2,7 +2,7 @@
   "name": "noctan-vscode",
   "displayName": "noctan",
   "description": "Stops Salesforce deploys from overwriting a teammate's changes. Check, deploy the delta and keep an activity log, from VS Code.",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "publisher": "noctan",
   "license": "MIT",
@@ -61,6 +61,24 @@
         "title": "Show Activity Log",
         "category": "noctan",
         "icon": "$(history)"
+      },
+      {
+        "command": "noctan.backup",
+        "title": "Back Up Now",
+        "category": "noctan",
+        "icon": "$(archive)"
+      },
+      {
+        "command": "noctan.chooseBackup",
+        "title": "Choose What to Back Up",
+        "category": "noctan",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "noctan.backupAdd",
+        "title": "Add to Backup",
+        "category": "noctan",
+        "icon": "$(add)"
       },
       {
         "command": "noctan.selectOrg",
@@ -145,6 +163,16 @@
           "command": "noctan.log",
           "when": "view == noctan.activity",
           "group": "navigation@1"
+        },
+        {
+          "command": "noctan.backup",
+          "when": "view == noctan.status",
+          "group": "more@3"
+        },
+        {
+          "command": "noctan.chooseBackup",
+          "when": "view == noctan.status",
+          "group": "more@4"
         }
       ],
       "explorer/context": [
@@ -157,6 +185,11 @@
           "command": "noctan.baseline",
           "when": "noctan.project && noctan.configured",
           "group": "noctan@2"
+        },
+        {
+          "command": "noctan.backupAdd",
+          "when": "noctan.project",
+          "group": "noctan@3"
         }
       ],
       "editor/context": [
@@ -204,6 +237,33 @@
           "default": 1500,
           "minimum": 200,
           "description": "How long the folder must be quiet, in milliseconds, before a batch of outside changes is looked at."
+        },
+        "noctan.backup.everyMinutes": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "markdownDescription": "Back up every this many minutes while VS Code is open. `0` is off. Choose what to back up with **noctan: Choose What to Back Up**."
+        },
+        "noctan.backup.dailyAt": {
+          "type": "string",
+          "default": "",
+          "pattern": "^$|^([01]?\\d|2[0-3]):[0-5]\\d$",
+          "markdownDescription": "Back up once a day at this time, such as `18:30`. If VS Code was closed then, it runs when you next open it that day. Empty is off."
+        },
+        "noctan.backup.onOpen": {
+          "type": "boolean",
+          "default": false,
+          "description": "Back up each time you open the project."
+        },
+        "noctan.backup.beforeDeploy": {
+          "type": "boolean",
+          "default": false,
+          "description": "Before a deploy, keep a copy of what the org has. Your files are not changed."
+        },
+        "noctan.backup.updateLocal": {
+          "type": "boolean",
+          "default": true,
+          "description": "Also update local files you haven't changed, and add ones that are new in the org. Files you changed are never replaced."
         }
       }
     }
@@ -219,7 +279,7 @@
   },
   "dependencies": {
     "@salesforce/core": "^9.8.3",
-    "@sf-devops-kit/core": "^0.1.0"
+    "@sf-devops-kit/core": "^0.2.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
