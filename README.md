@@ -120,8 +120,8 @@ Neither is on npm or the Marketplace yet. Install them from the files on a `noct
 [release](https://github.com/aman-dhakar-191/sf-devops-kit/releases):
 
 ```sh
-sf plugins install https://github.com/aman-dhakar-191/sf-devops-kit/releases/download/noctan-v0.1.1/noctan-sf-plugin-0.1.1.tgz
-code --install-extension noctan-vscode-0.1.1.vsix   # or Extensions > ... > Install from VSIX
+sf plugins install https://github.com/aman-dhakar-191/sf-devops-kit/releases/download/noctan-v0.1.2/noctan-sf-plugin-0.1.2.tgz
+code --install-extension noctan-vscode-0.1.2.vsix   # or Extensions > ... > Install from VSIX
 ```
 
 ## Requirements
