@@ -14,7 +14,7 @@ only what changed since your last deploy to that org, and keeps a log of every d
 
 | Part | What it does |
 |---|---|
-| **noctan sidebar: Status** | The org you're working with, your last deploy to it (where the next delta starts), the last check with each problem, and components changed outside noctan. |
+| **noctan sidebar: Status** | The org you're working with, your last deploy to it (where the next delta starts), the last check with each problem, components changed outside noctan, and the extension's version. |
 | **noctan sidebar: Activity** | The activity log, newest first: every command, plus changes seen in the org that were made outside the tool. Click one for its details: time, user, commit, components, tests, warnings, errors and job ID, and for a backup its report. |
 | **Live deploy status** | While a deploy or validation runs, the Status view and the notification show components and tests so far, what the org is doing, and each error as it is reported. |
 | **Problems** | An overwrite goes on the component's file; a missing piece goes on the line that uses it. After a failed deploy, compile errors and failed tests go on their lines; a coverage shortfall shows on the class it names, or in Status when it is for the whole org. |

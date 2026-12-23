@@ -289,3 +289,10 @@ test('a backup run shows its report', async () => {
   assert.match(text, /## Backup report/);
   assert.match(text, /Files already the same:\*\* 2/);
 });
+
+test('the Status view shows the extension version', async () => {
+  const { root, org } = project();
+  writeFileSync(path.join(root, '.sf-devops-kit.yml'), 'default-org: uat\n');
+  const s = await start(root, org);
+  assert.equal(s.api.status().find((n) => n.id === 'version').description, `version ${pkg.version}`);
+});

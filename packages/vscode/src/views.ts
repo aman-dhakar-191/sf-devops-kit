@@ -22,6 +22,8 @@ export type LastRun = { action: 'check' | 'deploy'; at: string; result: CheckRes
 export type StatusInput = {
   configured: boolean;
   configError?: string;
+  /** The extension's own version. */
+  version?: string;
   org?: string;
   orgSource: 'picked' | 'config' | 'sf';
   entries: ActivityEntry[];
@@ -261,6 +263,8 @@ export function statusNodes(s: StatusInput): Node[] {
       command: { command: 'noctan.baseline', title: 'Record as in step', arguments: [{ keys: s.outside }] },
     });
   }
+
+  if (s.version) nodes.push({ id: 'version', label: 'noctan', description: `version ${s.version}`, tooltip: 'The version of this extension. For the sf plugin, run: sf plugins', icon: 'info' });
 
   if (s.chain && !s.chain.ok) {
     nodes.push({
