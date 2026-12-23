@@ -44,6 +44,9 @@ export function makeVscode({ folder, answers = {}, settings = {} } = {}) {
       this.fsPath = fsPath;
       this.scheme = 'file';
     }
+    static from({ scheme, path }) {
+      return Object.assign(new Uri(path), { scheme, path });
+    }
     static file(p) {
       return new Uri(p);
     }
@@ -127,6 +130,10 @@ export function makeVscode({ folder, answers = {}, settings = {} } = {}) {
       activeTextEditor: undefined,
     },
     workspace: {
+      registerTextDocumentContentProvider: (scheme, provider) => {
+        vscode.contentProviders = { ...vscode.contentProviders, [scheme]: provider };
+        return { dispose: () => {} };
+      },
       workspaceFolders: folder ? [{ uri: Uri.file(folder), name: 'project', index: 0 }] : undefined,
       getConfiguration: () => ({
         get: (k) => config[k],

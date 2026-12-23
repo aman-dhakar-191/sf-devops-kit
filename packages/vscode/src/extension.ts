@@ -1,6 +1,6 @@
 // The noctan extension: a sidebar, the six commands and a folder watch, all on the core.
 // The vscode API is handed in by extension.cjs (only require() can load it), so tests pass a stub.
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type * as vscodeTypes from 'vscode';
 import {
@@ -23,7 +23,7 @@ import { KnownOrg, OrgFactory, OrgLister, connectOrg, listOrgs } from './orgs.js
 import { locateFailure, problemsFor } from './problems.js';
 import { Runner } from './runner.js';
 import { BackupScheduler, describeSchedule } from './schedule.js';
-import { LastRun, Node, activityLine, activityNodes, statusNodes } from './views.js';
+import { LastRun, Node, activityLine, activityNodes, runDetails, statusNodes } from './views.js';
 import { OutsideChangeDetector } from './watch.js';
 
 type VSCode = typeof vscodeTypes;
@@ -45,6 +45,8 @@ export type NoctanApi = {
 };
 
 const PICKED_ORG = 'noctan.pickedOrg';
+
+const VERSION: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 /** Offered in the backup choices even when the project has none of them yet. */
 const COMMON_TYPES = [
@@ -184,7 +186,7 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
     const { entries, chain } = runner.entries();
     const t = runner.target();
     const backup = { last: runner.lastBackup(), chosen: runner.backupSelection().metadata.length, schedule: describeSchedule(schedule()), openKept };
-    return statusNodes({ configured: true, configError: runner.config().error, org: t.org, orgSource: t.source, entries, chain, lastRun, running, live, outside, openFor, openFailure, backup });
+    return statusNodes({ configured: true, version: VERSION, configError: runner.config().error, org: t.org, orgSource: t.source, entries, chain, lastRun, running, live, outside, openFor, openFailure, backup });
   };
   const buildActivity = (): Node[] => (runner ? activityNodes(runner.entries().entries) : []);
 
@@ -403,6 +405,10 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
     run: () => quietBackup('scheduled'),
     now: deps.now,
   });
+
+  // --- details of one run, as a read-only page ---------------------------------------------
+  const pages = new Map<string, string>();
+  subs.push(vscode.workspace.registerTextDocumentContentProvider('noctan-run', { provideTextDocumentContent: (uri) => pages.get(uri.path) || '' }));
 
   // --- commands -----------------------------------------------------------------------------
   const handlers: Record<(typeof COMMANDS)[number], (...args: any[]) => Promise<unknown>> = {
@@ -648,6 +654,17 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
       refresh();
       void vscode.window.showInformationMessage(`noctan: added ${keys.join(', ')} to the backup.`);
       return saved.metadata;
+    },
+
+    'noctan.showRun': async (index?: number) => {
+      const entry = typeof index === 'number' ? runner?.entries().entries[index] : undefined;
+      if (!runner || !entry) return undefined;
+      // The path names the page, and its tab.
+      const name = `${entry.action} ${entry.at.replace(/[:.]/g, '-')} ${index}.md`;
+      const text = runDetails(entry, runner.backupReport(entry));
+      pages.set(`/${name}`, text);
+      await vscode.commands.executeCommand('markdown.showPreview', vscode.Uri.from({ scheme: 'noctan-run', path: `/${name}` }));
+      return text;
     },
 
     'noctan.selectOrg': async () => {

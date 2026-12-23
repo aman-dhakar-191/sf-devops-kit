@@ -1,10 +1,10 @@
 name: Packages
 on:
   pull_request:
-    paths: ['packages/**', 'package.json', 'package-lock.json', '.github/workflows/packages.yml', 'tools/package-noctan.sh', 'tools/verify-noctan-packages.sh']
+    paths: ['packages/**', 'package.json', 'package-lock.json', '.github/workflows/packages.yml', 'tools/package-noctan.sh', 'tools/verify-noctan-packages.sh', 'tools/backup-smoke.mjs']
   push:
     branches: [main]
-    paths: ['packages/**', 'package.json', 'package-lock.json', '.github/workflows/packages.yml', 'tools/package-noctan.sh', 'tools/verify-noctan-packages.sh']
+    paths: ['packages/**', 'package.json', 'package-lock.json', '.github/workflows/packages.yml', 'tools/package-noctan.sh', 'tools/verify-noctan-packages.sh', 'tools/backup-smoke.mjs']
 permissions:
   contents: read
 jobs:

@@ -22,6 +22,8 @@ export type LastRun = { action: 'check' | 'deploy'; at: string; result: CheckRes
 export type StatusInput = {
   configured: boolean;
   configError?: string;
+  /** The extension's own version. */
+  version?: string;
   org?: string;
   orgSource: 'picked' | 'config' | 'sf';
   entries: ActivityEntry[];
@@ -262,6 +264,8 @@ export function statusNodes(s: StatusInput): Node[] {
     });
   }
 
+  if (s.version) nodes.push({ id: 'version', label: 'noctan', description: `version ${s.version}`, tooltip: 'The version of this extension. For the sf plugin, run: sf plugins', icon: 'info' });
+
   if (s.chain && !s.chain.ok) {
     nodes.push({
       id: 'chain',
@@ -341,6 +345,7 @@ export function activityNodes(entries: ActivityEntry[], now = new Date(), limit 
     if (e.deleted?.length) parts.push(`${e.deleted.length} deleted`);
     out.push({
       id: `activity:${i}:${e.at}`,
+      command: { command: 'noctan.showRun', title: 'Show Details', arguments: [i] },
       label: activityLabel(e),
       description: [ago(e.action === 'seen-in-org' && e.changedAt ? e.changedAt : e.at, now), who, ...parts].filter(Boolean).join(', '),
       tooltip: [
@@ -356,4 +361,55 @@ export function activityNodes(entries: ActivityEntry[], now = new Date(), limit 
     });
   }
   return out;
+}
+
+/** Everything the log holds about one run, as Markdown. A backup also shows its report. */
+export function runDetails(e: ActivityEntry, report?: BackupResult): string {
+  const out = [`# ${activityLabel(e)}`, ''];
+  const row = (name: string, value: unknown) => {
+    if (value !== undefined && value !== '' && value !== null) out.push(`- **${name}:** ${String(value)}`);
+  };
+  const local = (iso?: string) => (iso ? `${new Date(iso).toLocaleString()} (${when(iso)})` : undefined);
+  const list = (title: string, items: string[] | undefined) => {
+    if (items?.length) out.push('', `## ${title} (${items.length})`, '', ...items.map((x) => `- ${x.split('\n').join(' ')}`));
+  };
+  const done = e.action === 'deploy' && e.status === 'Succeeded' && !e.checkOnly;
+  row('Time', local(e.at));
+  row('Finished', local(e.finishedAt));
+  row('Action', e.checkOnly ? 'validate' : e.action);
+  row('Status', e.status);
+  row('User', e.user);
+  row('Org', [e.alias, e.orgId].filter(Boolean).join(', '));
+  if (e.action === 'seen-in-org') {
+    row('Component', e.component);
+    row('What', e.detail);
+    row('Changed by', e.changedBy);
+    row('Changed at', local(e.changedAt));
+    row('Found through', e.source);
+  }
+  row('Commit', e.to ? `${e.from ? `${short(e.from)}..` : ''}${short(e.to)}${e.dirty ? ' plus uncommitted work' : ''}` : undefined);
+  row('Job ID', e.jobId);
+  row('Tag', e.tag);
+  row('Tests', e.testLevel);
+  row('Why those tests', e.testReason);
+  row('Tests run', e.testsRun);
+  row('Components the org deployed', e.componentsDeployed);
+  list('Test classes', e.tests);
+  list(done ? 'Deployed' : 'Components', e.components);
+  list(done ? 'Deleted' : 'To delete', e.deleted);
+  list('Allowed by you', e.overrides);
+  list('Blocked by', e.blocking);
+  list('Warnings', e.warnings);
+  if (e.message) out.push('', e.status === 'Succeeded' ? '## Result' : '## Errors', '', ...e.message.split('\n').map((l) => `- ${l}`));
+  if (report) {
+    out.push('', '## Backup report', '');
+    row('Folder', report.dir);
+    row('Files already the same', report.unchanged);
+    list('Updated from the org', report.updated);
+    list('New from the org', report.added);
+    list('Left as yours', report.kept.map((k) => `${k.file}: ${k.reason}`));
+    list('Not in the org, or not returned', report.missing);
+    list('Notes', report.notes);
+  } else if (e.action === 'backup' && e.status === 'Succeeded') out.push('', "This backup's report is no longer on disk.");
+  return out.join('\n') + '\n';
 }

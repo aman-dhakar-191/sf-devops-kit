@@ -2,7 +2,7 @@
   "name": "noctan-vscode",
   "displayName": "noctan",
   "description": "Stops Salesforce deploys from overwriting a teammate's changes. Check, deploy the delta and keep an activity log, from VS Code.",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "publisher": "noctan",
   "license": "MIT",
@@ -97,6 +97,11 @@
         "title": "Show Output",
         "category": "noctan",
         "icon": "$(output)"
+      },
+      {
+        "command": "noctan.showRun",
+        "title": "Show Run Details",
+        "category": "noctan"
       }
     ],
     "viewsContainers": {
@@ -203,6 +208,10 @@
         {
           "command": "noctan.refresh",
           "when": "noctan.project"
+        },
+        {
+          "command": "noctan.showRun",
+          "when": "false"
         }
       ]
     },

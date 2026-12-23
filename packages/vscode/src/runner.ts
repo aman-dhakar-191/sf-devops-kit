@@ -1,6 +1,6 @@
 // The six noctan operations for the editor. Each one calls the core, exactly as `sf noctan` does.
 // Nothing here imports vscode, so it is tested with the core's fake org.
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   ActivityEntry,
@@ -151,6 +151,19 @@ export class Runner {
       return { entries: existsSync(log.file) ? log.read() : [], chain: log.verify() };
     } catch (e) {
       return { entries: [], chain: { ok: false, entries: 0, reason: (e as Error).message }, error: (e as Error).message };
+    }
+  }
+
+  /** A backup entry's report, if it is still on disk. Older entries name the folder in the message. */
+  backupReport(entry: ActivityEntry): BackupResult | undefined {
+    if (entry.action !== 'backup') return undefined;
+    const dir = /copy in (.+)$/.exec(entry.message || '')?.[1];
+    const file = entry.report || (dir ? `${dir}/report.json` : undefined);
+    if (!file) return undefined;
+    try {
+      return JSON.parse(readFileSync(path.resolve(this.root, file), 'utf8')) as BackupResult;
+    } catch {
+      return undefined;
     }
   }
 

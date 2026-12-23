@@ -190,7 +190,17 @@ function whyKeep(root: string, synced: SyncedFiles, rel: string, mine: Buffer): 
   return undefined;
 }
 
-type Plan = { from: string; to: string; rel: string; action: 'same' | 'replace' | 'add' | 'keep'; reason?: string };
+type Plan = { from: string; to: string; rel: string; action: 'same' | 'replace' | 'add' | 'keep' | 'skip' | 'copy'; reason?: string };
+
+/** Objects of your own and ones the project has, plus standard objects you have added parts to. */
+function yourObjects(objects: OrgComponent[], listed: Map<string, OrgComponent>, index: SourceIndex): OrgComponent[] {
+  const changed = new Set<string>();
+  for (const c of listed.values()) {
+    const [object, part = ''] = c.fullName.split('.');
+    if ((c.type === 'CustomField' && part.endsWith('__c')) || c.type === 'ValidationRule' || c.type === 'RecordType') changed.add(object.toLowerCase());
+  }
+  return objects.filter((c) => c.fullName.includes('__') || changed.has(c.fullName.toLowerCase()) || index.has(componentKey(c.type, c.fullName)));
+}
 
 /** Where a retrieved file belongs in the project. */
 function targetFor(root: string, p: Prepared, index: SourceIndex, file: RetrievedFile, sourceDir: string): string {
@@ -254,10 +264,20 @@ export async function backup(ctx: Context, flags: BackupFlags = {}): Promise<Bac
 
     const wanted = new Map<string, string>();
     const missing: string[] = [];
+    const notes: string[] = [...orgRead.notes];
     for (const { type, name } of specs) {
       if (name === '*') {
-        const all = [...orgRead.components.values()].filter((c) => c.type === type && c.manageableState !== 'installed');
+        let all = [...orgRead.components.values()].filter((c) => c.type === type && c.manageableState !== 'installed');
         if (!all.length && orgRead.typesRead.has(type)) missing.push(`${type}:*`);
+        if (type === 'CustomObject') {
+          const mine = yourObjects(all, listed, p.index);
+          const left = all.length - mine.length;
+          if (left)
+            notes.push(
+              `${left} standard object(s) with no custom fields, validation rules or record types of yours were left out of CustomObject:*. Add one by name, such as CustomObject:Account, to back it up.`,
+            );
+          all = mine;
+        }
         for (const c of all) wanted.set(componentKey(c.type, c.fullName).toLowerCase(), componentKey(c.type, c.fullName));
       } else {
         const c = listed.get(`${type}:${name}`.toLowerCase());
@@ -273,9 +293,22 @@ export async function backup(ctx: Context, flags: BackupFlags = {}): Promise<Bac
     let files: RetrievedFile[] = [];
     if (wanted.size) {
       ctx.progress?.(`Retrieving ${wanted.size} component(s)`);
-      files = await ctx.org.retrieve(mapFromKeys(wanted.values()), sourceDir);
+      const problems = new Set<string>();
+      files = await ctx.org.retrieve(mapFromKeys(wanted.values()), sourceDir, { onProblem: (m) => problems.add(m) });
+      // Nothing back is a failure, not a backup with everything missing.
+      if (!files.length)
+        throw new Error(`The org sent no files for the ${wanted.size} component(s) asked for, so nothing was backed up. ${[...problems].slice(0, 3).join(' ')}`.trim());
+      notes.push(...[...problems].slice(0, 20));
+      if (problems.size > 20) notes.push(`${problems.size - 20} more message(s) from the org.`);
     }
-    const got = new Set(files.map((f) => componentKey(f.type, f.fullName).toLowerCase()));
+    // A field or other part that came back counts for its object too.
+    const got = new Set(
+      files.flatMap((f) => {
+        const parent = registry.getParentType(f.type);
+        const own = componentKey(f.type, f.fullName).toLowerCase();
+        return parent ? [own, `${parent.name}:${f.fullName.split('.')[0]}`.toLowerCase()] : [own];
+      }),
+    );
     // A CustomObject also returns its fields and other parts, under their own names.
     for (const [lower, key] of wanted) if (!got.has(lower)) missing.push(key);
 
@@ -298,6 +331,7 @@ export async function backup(ctx: Context, flags: BackupFlags = {}): Promise<Bac
     const kept: KeptFile[] = [];
     const inStep: string[] = [];
     let unchanged = 0;
+    let copied = 0;
     ctx.progress?.(updateLocal ? 'Updating files you have not changed' : 'Comparing with your files');
 
     for (const [key, orgFiles] of grouped) {
@@ -316,17 +350,21 @@ export async function backup(ctx: Context, flags: BackupFlags = {}): Promise<Bac
           const why = whyKeep(ctx.root, synced, plan.rel, mine);
           return why ? { ...plan, reason: why } : { ...plan, action: 'replace' };
         }
-        if (ignore.denies(to)) return { ...plan, action: 'same', reason: 'ignored' };
+        if (ignore.denies(to)) return { ...plan, action: 'skip' };
         if (synced.get(plan.rel) || inHistory(ctx.root, plan.rel)) return { ...plan, reason: 'you deleted or moved it, and the org still has it' };
-        if (partial(type)) return { ...plan, reason: `${type} is only backed up, and you have no local copy` };
+        if (partial(type)) return { ...plan, action: 'copy' };
         return { ...plan, action: 'add' };
       });
 
       // One file you changed keeps the whole component, so its parts stay consistent.
       const blocked = plans.some((x) => x.action === 'keep');
       for (const plan of plans) {
+        if (plan.action === 'skip') continue;
+        if (plan.action === 'copy') {
+          copied++;
+          continue;
+        }
         if (plan.action === 'same') {
-          if (plan.reason === 'ignored') continue;
           unchanged++;
           synced.set(plan.rel, readFileSync(plan.to), head);
           continue;
@@ -350,6 +388,7 @@ export async function backup(ctx: Context, flags: BackupFlags = {}): Promise<Bac
       if (matches && !onlyMine) inStep.push(key);
     }
     synced.save();
+    if (copied) notes.push(`${copied} file(s) you don't have locally, such as profiles, are in the backup folder only.`);
 
     if (inStep.length) {
       const index = SourceIndex.build(ctx.root, p.project.packageDirectories);
@@ -379,7 +418,7 @@ export async function backup(ctx: Context, flags: BackupFlags = {}): Promise<Bac
       kept,
       missing: missing.sort(),
       updateLocal,
-      notes: orgRead.notes,
+      notes,
     };
     writeFileSync(path.join(dir, 'report.json'), JSON.stringify(result, null, 2) + '\n');
     done = true;
@@ -389,6 +428,7 @@ export async function backup(ctx: Context, flags: BackupFlags = {}): Promise<Bac
       status: 'Succeeded',
       components: result.components,
       message: `${updated.length} updated, ${added.length} added, ${kept.length} kept as yours; copy in ${result.dir}`,
+      report: `${result.dir}/report.json`,
     });
     p.baseline.save();
     return result;
