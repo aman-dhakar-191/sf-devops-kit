@@ -20,7 +20,7 @@ jobs:
         run: |
           set -euo pipefail
           curl -fsSL -o vscode.zip https://update.code.visualstudio.com/1.101.0/win32-x64-archive/stable
-          mkdir vscode && unzip -q vscode.zip -d vscode
+          mkdir vscode && /c/Windows/System32/tar.exe -xf vscode.zip -C vscode
           echo "$(cygpath -w "$PWD/vscode/bin")" >>"$GITHUB_PATH"
           curl -fsSL -O https://github.com/aman-dhakar-191/sf-devops-kit/releases/download/noctan-v0.2.2/noctan-vscode-0.2.2.vsix
           ./vscode/bin/code --install-extension noctan-vscode-0.2.2.vsix --force
