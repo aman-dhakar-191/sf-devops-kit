@@ -71,6 +71,29 @@ if command -v sf >/dev/null 2>&1; then
   echo "sf noctan works from the URL install"
   sf plugins uninstall sf-devops-kit-plugin
 
+  # On top of an older release, which is how people upgrade.
+  want="$(basename "$plugin_tgz" .tgz)"
+  want="${want#noctan-sf-plugin-}"
+  data="${SF_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/sf}"
+  releases=https://github.com/aman-dhakar-191/sf-devops-kit/releases/download
+  for from in 0.1.1 0.2.0; do
+    echo "== upgrading from $from to $want"
+    echo y | sf plugins install "$releases/noctan-v$from/noctan-sf-plugin-$from.tgz"
+    echo y | sf plugins install "$url"
+    listed="$(sf plugins)"
+    echo "$listed"
+    help="$(sf noctan backup --help 2>&1; sf noctan update --help 2>&1)" || true
+    if ! grep -q "sf-devops-kit-plugin $want" <<<"$listed" || grep -q 'does not provide an export' <<<"$help"; then
+      echo "Upgrading from $from left the plugin broken." >&2
+      sed -n '1,30p' <<<"$help" >&2
+      find "$data" -path '*sf-devops-kit*' -name package.json -not -path '*/node_modules/*/node_modules/*/node_modules/*' |
+        while read -r f; do echo "$f $(node -p "require(process.argv[1]).version" "$f")" >&2; done
+      cat "$data/package.json" >&2
+      exit 1
+    fi
+    sf plugins uninstall sf-devops-kit-plugin
+  done
+
   # From the file on disk.
   if echo y | sf plugins install "file://$plugin_tgz"; then
     sf noctan --help >/dev/null && echo "sf noctan works from a file:// install"
