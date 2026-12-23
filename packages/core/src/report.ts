@@ -13,7 +13,9 @@ function finding(mark: string, f: Finding): string {
 
 export function formatCheck(r: CheckResult | DeployResult): string {
   const out: string[] = [];
-  const range = r.full ? `Full source (no earlier deploy to this org)` : `Delta ${r.from?.slice(0, 7)}..${r.dirty ? 'working tree' : r.to.slice(0, 7)}`;
+  const range = r.full
+    ? `Full source (no earlier deploy or baseline for this org)`
+    : `Delta ${r.from?.slice(0, 7)}..${r.dirty ? 'working tree' : r.to.slice(0, 7)}${r.fromBaseline ? ' since your baseline' : ''}`;
   out.push(`${range}: ${countMembers(r.deploy)} to deploy, ${countMembers(r.destroy)} to delete`);
   for (const w of r.deltaWarnings) out.push(`! ${w}`);
   if (r.tests.testLevel) out.push(`Tests: ${r.tests.testLevel}${r.tests.tests.length ? ` (${r.tests.tests.join(', ')})` : ''}. ${r.tests.reason}`);

@@ -12,6 +12,7 @@ import {
   Config,
   Context,
   DeployFlags,
+  DeployProgress,
   DeployResult,
   InitResult,
   LogResult,
@@ -90,8 +91,8 @@ export class Runner {
     return check(await this.context(), flags);
   }
 
-  async deploy(flags: DeployFlags = {}): Promise<DeployResult> {
-    return deploy(await this.context(), flags);
+  async deploy(flags: DeployFlags = {}, onDeployProgress?: (progress: DeployProgress) => void): Promise<DeployResult> {
+    return deploy({ ...(await this.context()), onDeployProgress }, flags);
   }
 
   async retrieve(keys: string[]): Promise<RetrieveResult> {
@@ -172,6 +173,18 @@ export class Runner {
     const c = index.get(key);
     if (!c) return [];
     return [...c.files.filter((f) => !f.endsWith('-meta.xml')), ...c.files.filter((f) => f.endsWith('-meta.xml'))];
+  }
+
+  /** The source file whose path ends with the one the org reports, such as classes/Foo.cls. */
+  findFile(orgPath: string): string | undefined {
+    const suffix = orgPath.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!suffix.includes('/')) return undefined;
+    const index = SourceIndex.build(this.root, this.packageDirectories());
+    for (const c of index.byKey.values()) {
+      const hit = c.files.find((f) => `/${index.relative(f)}`.endsWith(`/${suffix}`));
+      if (hit) return hit;
+    }
+    return undefined;
   }
 
   /** Which of these files have uncommitted changes in git. */

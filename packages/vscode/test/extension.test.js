@@ -189,3 +189,36 @@ test('the org picker stores the choice for this workspace', async () => {
   await s.run('noctan.selectOrg');
   assert.deepEqual(s.api.runner.target(), { org: 'uat', source: 'picked' });
 });
+
+test('a running deploy shows live status, and a failed one puts its errors on the files', async () => {
+  const { root, org } = project();
+  const s = await start(root, org, { quickPick: [() => []], input: [''], info: [undefined, 'Deploy'] });
+  await s.run('noctan.init');
+  const failures = [
+    { kind: 'component', type: 'ApexClass', name: 'Foo', fileName: 'classes/Foo.cls', line: 2, column: 3, message: 'Missing ;' },
+    { kind: 'test', type: 'ApexClass', name: 'FooTest', method: 't', stackTrace: 'Class.Foo.a: line 2, column 10', message: 'boom' },
+    { kind: 'coverage', message: 'Average test coverage is 65%, at least 75% is required.' },
+  ];
+  let during;
+  org.onDeploy = async (req) => {
+    req.onProgress({ jobId: '0Af1', status: 'InProgress', componentsDeployed: 1, componentsTotal: 2, componentErrors: 1, testsCompleted: 0, testsTotal: 1, testErrors: 1, failures: failures.slice(0, 2) });
+    during = s.api.status().find((n) => n.id === 'running:0Af1');
+    return { jobId: '0Af1', status: 'Failed', success: false, errors: ['ApexClass Foo line 2: Missing ;'], testFailures: ['FooTest.t: boom'], failures };
+  };
+  const d = await s.run('noctan.deploy');
+  assert.equal(d.outcome.success, false);
+
+  assert.equal(during.description, 'InProgress');
+  assert.equal(during.children.find((n) => n.id === 'live:components').description, '1 of 2 deployed, 1 error');
+  assert.equal(during.children.find((n) => n.id === 'live:tests').description, '0 passed, 1 failed, of 1');
+  assert.ok(during.children.some((n) => n.label === 'Test failed: FooTest.t'));
+  assert.ok(s.reports.includes('Components: 1 of 2 deployed, 1 error. Tests: 0 passed, 1 failed, of 1'), s.reports.join(' | '));
+  assert.equal(s.api.status().find((n) => n.id.startsWith('running')), undefined);
+
+  const problems = s.diagnostics.get(fooPath(root)).filter((p) => p.code.startsWith('deploy-'));
+  assert.deepEqual(problems.map((p) => [p.code, p.range.start.line, p.range.start.character]), [['deploy-component', 1, 2], ['deploy-test', 1, 9]]);
+  const lastRun = s.api.status().find((n) => n.id === 'last-run');
+  assert.match(lastRun.description, /deploy failed/);
+  assert.ok(lastRun.children.some((n) => n.label === 'Coverage: the org'));
+  assert.match(s.shown.find((m) => m.kind === 'error').message, /1 component error, 1 failed test, not enough test coverage/);
+});

@@ -1,5 +1,6 @@
 // What the sidebar shows, as plain data. The extension turns these nodes into tree items.
-import type { ActivityEntry, CheckResult, DeployResult, Finding } from '@sf-devops-kit/core';
+import { componentsText, failureText, testsText } from '@sf-devops-kit/core';
+import type { ActivityEntry, CheckResult, DeployFailure, DeployProgress, DeployResult, Finding } from '@sf-devops-kit/core';
 
 export type Node = {
   id: string;
@@ -27,6 +28,10 @@ export type StatusInput = {
   chain?: { ok: boolean; brokenAt?: number; reason?: string };
   lastRun?: LastRun;
   running?: string;
+  /** Where the running deploy stands. */
+  live?: DeployProgress;
+  /** Opens the place a deploy error points to, when it points anywhere. */
+  openFailure?: (failure: DeployFailure) => Node['command'] | undefined;
   /** Components changed on disk outside noctan and not yet recorded. */
   outside?: string[];
   /** Opens a component's file, when it has one. */
@@ -76,10 +81,47 @@ function findingNode(f: Finding, i: number, blocking: boolean, openFor?: StatusI
   };
 }
 
+function failureNode(f: DeployFailure, id: string, open?: StatusInput['openFailure']): Node {
+  const label = f.kind === 'test' ? `Test failed: ${f.name}.${f.method}` : f.kind === 'coverage' ? `Coverage: ${f.name || 'the org'}` : f.name ? `${f.name}${f.line ? ` line ${f.line}` : ''}` : 'Deploy error';
+  return {
+    id,
+    label,
+    description: f.message.split('\n')[0],
+    tooltip: [failureText(f), f.stackTrace].filter(Boolean).join('\n\n'),
+    icon: f.warning ? 'warning' : 'error',
+    color: f.warning ? 'list.warningForeground' : 'errorForeground',
+    command: open?.(f),
+  };
+}
+
+/** Component and test progress of a running deploy, then what has gone wrong so far. */
+function liveNodes(p: DeployProgress, open?: StatusInput['openFailure']): Node[] {
+  const out: Node[] = [];
+  if (p.status === 'Pending') out.push({ id: 'live:pending', label: 'Waiting for the org to start', icon: 'watch' });
+  else {
+    out.push({
+      id: 'live:components',
+      label: 'Components',
+      description: componentsText(p),
+      icon: p.componentErrors ? 'error' : 'package',
+      color: p.componentErrors ? 'errorForeground' : undefined,
+    });
+    if (p.testsTotal)
+      out.push({ id: 'live:tests', label: 'Tests', description: testsText(p), icon: p.testErrors ? 'error' : 'beaker', color: p.testErrors ? 'errorForeground' : undefined });
+    if (p.detail) out.push({ id: 'live:detail', label: p.detail, icon: 'arrow-right' });
+  }
+  return [...out, ...p.failures.map((f, i) => failureNode(f, `live:failure:${i}`, open))];
+}
+
 export function statusNodes(s: StatusInput): Node[] {
   const now = s.now || new Date();
   const nodes: Node[] = [];
-  if (s.running) nodes.push({ id: 'running', label: s.running, icon: 'sync~spin' });
+  if (s.running)
+    nodes.push(
+      s.live
+        ? { id: `running:${s.live.jobId || 'deploy'}`, label: s.running, description: s.live.status, icon: 'sync~spin', children: liveNodes(s.live, s.openFailure), expanded: true }
+        : { id: 'running', label: s.running, icon: 'sync~spin' },
+    );
   if (s.configError) nodes.push({ id: 'config-error', label: '.sf-devops-kit.yml has a problem', description: s.configError, tooltip: s.configError, icon: 'error', color: 'errorForeground' });
 
   nodes.push({
@@ -102,7 +144,14 @@ export function statusNodes(s: StatusInput): Node[] {
           tooltip: `${when(lastDeploy.at)} to ${lastDeploy.alias || 'the org'} by ${lastDeploy.user || 'unknown'}\nCommit ${lastDeploy.to}\n\nThe next delta starts here.`,
           icon: 'cloud-upload',
         }
-      : { id: 'last-deploy', label: 'Last deploy', description: 'none yet: the next deploy sends the whole source', icon: 'cloud-upload' },
+      : {
+          id: 'last-deploy',
+          label: 'Last deploy',
+          description: mine.some((e) => e.action === 'baseline' && e.status === 'Succeeded')
+            ? 'none yet: the next deploy starts from your baseline'
+            : 'none yet: the next deploy sends the whole source',
+          icon: 'cloud-upload',
+        },
   );
 
   if (s.lastRun) {
@@ -116,7 +165,9 @@ export function statusNodes(s: StatusInput): Node[] {
       else if (d.outcome) state = d.checkOnly ? 'validated' : 'deployed';
       else state = d.dryRun ? 'dry run' : 'nothing to deploy';
     } else state = nBlock ? `blocked: ${plural(nBlock, 'problem')}` : 'clean';
+    const failed = d.outcome && !d.outcome.success ? d.outcome.failures || [] : [];
     const children = [
+      ...failed.map((f, i) => failureNode(f, `failure:${i}`, s.openFailure)),
       ...r.blocking.map((f, i) => findingNode(f, i, true, s.openFor)),
       ...r.warnings.map((f, i) => findingNode(f, i + r.blocking.length, false, s.openFor)),
     ];
@@ -128,7 +179,7 @@ export function statusNodes(s: StatusInput): Node[] {
       icon: nBlock || (d.outcome && !d.outcome.success) ? 'error' : 'pass',
       color: nBlock || (d.outcome && !d.outcome.success) ? 'errorForeground' : 'testing.iconPassed',
       children,
-      expanded: nBlock > 0,
+      expanded: nBlock > 0 || failed.length > 0,
     });
   } else {
     const last = [...mine].reverse().find((e) => e.action === 'check' || e.action === 'deploy');
@@ -140,7 +191,13 @@ export function statusNodes(s: StatusInput): Node[] {
         description: `${(last.status || '').toLowerCase()}, ${ago(last.at, now)}`,
         tooltip: `From the activity log: ${when(last.at)} by ${last.user || 'unknown'}`,
         icon: last.status === 'Blocked' || last.status === 'Failed' || last.status === 'Error' ? 'error' : 'pass',
-        children: blocking.map((m, i) => ({ id: `logged-block:${i}`, label: m, icon: 'error', color: 'errorForeground' })),
+        children: [...blocking, ...(last.status !== 'Succeeded' && last.message ? last.message.split('\n') : [])].map((m, i) => ({
+          id: `logged-block:${i}`,
+          label: m,
+          tooltip: m,
+          icon: 'error',
+          color: 'errorForeground',
+        })),
       });
     }
   }
