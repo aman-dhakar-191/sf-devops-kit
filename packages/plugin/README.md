@@ -7,7 +7,7 @@ shared repository or pipeline. Before each deploy it checks the org for changes 
 made, checks that the pieces your code uses are there, deploys only what changed since your
 last deploy to that org, and keeps a log of every deploy.
 
-> Status: v0.1.0 preview. Not on npm: install it from the file on a GitHub release (below).
+> Status: v0.1.1 preview. Not on npm: install it from the file on a GitHub release (below).
 
 ## What it checks
 
@@ -15,8 +15,8 @@ last deploy to that org, and keeps a log of every deploy.
 |---|---|---|
 | **Overwrite guard** | For every component in the deploy, compares the org's last-modified date and user with the copy you last synced. Reads Setup Audit Trail as a second signal. When something moved, it retrieves the org's copy and compares the contents with yours, so only real differences are reported. | blocks |
 | **Missing pieces** | Reads Apex (SOQL, field references, classes), LWC imports and child components, flows, layouts and permission sets, and reports what they use that is in your repo but not in the org. Also warns when you delete something the org still uses. | warns (blocks in production) |
-| **Delta** | Deploys what changed since the last successful deploy to *that* org, worked out with [sfdx-git-delta](https://github.com/scolladon/sfdx-git-delta). Deleted files become destructive changes. | |
-| **Tests** | Picks the Apex tests for the changed classes (same rules as the GitHub Action), and falls back to `RunLocalTests`. Production always runs at least local tests. | smart |
+| **Delta** | Deploys what changed since the last successful deploy to *that* org, worked out with [sfdx-git-delta](https://github.com/scolladon/sfdx-git-delta). Before the first one, it starts from your baseline and adds whatever the baseline didn't find in the org. Deleted files become destructive changes. | |
+| **Tests** | Picks the Apex tests for the changed classes (same rules as the GitHub Action), and falls back to `RunLocalTests`. Production always runs at least local tests. Sandbox, scratch, Developer Edition and trial orgs aren't production unless listed in `production-orgs`. | smart |
 | **Activity log** | Every command, plus changes seen in the org that were made outside the tool, in `.sf-devops-kit/activity.jsonl`. Each line holds a hash of the one before, so an edited or removed line is reported. Commit the file to share it with the team. | |
 
 ## Commands
@@ -86,12 +86,12 @@ Needs Node 22+, git, and the Salesforce CLI.
 From the newest `noctan-v*` release on the [Releases page](https://github.com/aman-dhakar-191/sf-devops-kit/releases), for example:
 
 ```
-sf plugins install https://github.com/aman-dhakar-191/sf-devops-kit/releases/download/noctan-v0.1.0/noctan-sf-plugin-0.1.0.tgz
+sf plugins install https://github.com/aman-dhakar-191/sf-devops-kit/releases/download/noctan-v0.1.1/noctan-sf-plugin-0.1.1.tgz
 sf noctan --help
 ```
 
 Or download the file and install it from disk, with its full path:
-`sf plugins install file:///path/to/noctan-sf-plugin-0.1.0.tgz`.
+`sf plugins install file:///path/to/noctan-sf-plugin-0.1.1.tgz`.
 
 sf asks you to confirm because the plugin isn't signed; answer `y`. The core this plugin
 uses is bundled inside the file, so nothing extra is fetched for it. To remove it:

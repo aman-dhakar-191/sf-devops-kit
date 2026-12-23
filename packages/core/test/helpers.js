@@ -86,6 +86,7 @@ export class FakeOrg {
   }
   async deploy(req) {
     this.deploys.push(req);
+    if (this.onDeploy) return this.onDeploy(req);
     if (this.failNext) {
       this.failNext = false;
       return { jobId: '0Af000000000BAD', status: 'Failed', success: false, errors: ['ApexClass Foo line 1: boom'] };

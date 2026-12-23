@@ -23,6 +23,11 @@ export default class Baseline extends SfCommand<BaselineJson> {
       const r = await takeBaseline(ctx, flags.metadata || []);
       this.spinner.stop();
       this.log(`Recorded ${r.recorded} component(s). ${r.onlyLocal} are only in your project.`);
+      this.log(
+        r.commit
+          ? `Until your first deploy, the delta starts from commit ${r.commit.slice(0, 7)} and includes what the org doesn't have yet.`
+          : 'Commit your project and run this again, so the first delta can start from here.',
+      );
       if (r.seen.length) this.log(`${r.seen.length} change(s) made outside the tool were added to the activity log.`);
       return { recorded: r.recorded, onlyLocal: r.onlyLocal, seenInOrg: r.seen.length };
     } catch (e) {

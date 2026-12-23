@@ -9,6 +9,7 @@ export function makeVscode({ folder, answers = {}, settings = {} } = {}) {
   const watchers = [];
   const saveListeners = [];
   const diagnostics = new Map();
+  const reports = [];
   const config = { 'watch.outsideChanges': 'ask', 'watch.quietMs': 1500, confirmDeploy: true, targetOrg: '', ...settings };
 
   // answers: { 'info' | 'warning' | 'error' | 'quickPick' | 'input': [values or functions] }
@@ -122,7 +123,7 @@ export function makeVscode({ folder, answers = {}, settings = {} } = {}) {
         shown.push({ kind: 'input', message: options?.prompt });
         return answer('input', options?.prompt);
       },
-      withProgress: async (_opts, task) => task({ report: () => {} }, { isCancellationRequested: false }),
+      withProgress: async (_opts, task) => task({ report: (value) => reports.push(value.message) }, { isCancellationRequested: false }),
       activeTextEditor: undefined,
     },
     workspace: {
@@ -165,5 +166,5 @@ export function makeVscode({ folder, answers = {}, settings = {} } = {}) {
     workspaceState: { get: (k) => state.get(k), update: async (k, v) => state.set(k, v) },
   };
 
-  return { vscode, context, shown, commands, executed, watchers, saveListeners, diagnostics, config };
+  return { vscode, context, shown, commands, executed, watchers, saveListeners, diagnostics, config, reports };
 }

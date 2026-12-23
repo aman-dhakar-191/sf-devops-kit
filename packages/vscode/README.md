@@ -6,7 +6,7 @@ The same checks as `sf noctan`, on the same core package: before each deploy it 
 org for changes someone else made, checks that the pieces your code uses are there, deploys
 only what changed since your last deploy to that org, and keeps a log of every deploy.
 
-> Status: v0.1.0, a first shell. Not on the Marketplace. The org calls (deploy, retrieve,
+> Status: v0.1.1, a first shell. Not on the Marketplace. The org calls (deploy, retrieve,
 > org dates, Setup Audit Trail, dependency lookup) come from the core and have only been tested
 > against a fake org so far.
 
@@ -16,7 +16,8 @@ only what changed since your last deploy to that org, and keeps a log of every d
 |---|---|
 | **noctan sidebar: Status** | The org you're working with, your last deploy to it (where the next delta starts), the last check with each problem, and components changed outside noctan. |
 | **noctan sidebar: Activity** | The activity log, newest first: every command, plus changes seen in the org that were made outside the tool. |
-| **Problems** | An overwrite goes on the component's file; a missing piece goes on the line that uses it. |
+| **Live deploy status** | While a deploy or validation runs, the Status view and the notification show components and tests so far, what the org is doing, and each error as it is reported. |
+| **Problems** | An overwrite goes on the component's file; a missing piece goes on the line that uses it. After a failed deploy, compile errors and failed tests go on their lines; a coverage shortfall shows on the class it names, or in Status when it is for the whole org. |
 | **Folder watch** | When source files change on disk outside the editor and outside noctan (for example `SFDX: Retrieve Source from Org`), it offers to record those components as in step with the org, so the overwrite guard's baseline stays current. |
 
 ## Commands
@@ -62,7 +63,7 @@ Needs VS Code 1.101 or later. The extension isn't on the Marketplace: get
 **Install from VSIX...** and pick the file. From a terminal:
 
 ```
-code --install-extension noctan-vscode-0.1.0.vsix
+code --install-extension noctan-vscode-0.1.1.vsix
 ```
 
 Everything the extension needs is inside the file. It doesn't need the sf plugin, but it

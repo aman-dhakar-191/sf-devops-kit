@@ -5,11 +5,11 @@ import { ActivityEntry, ActivityLog } from './activity.js';
 import { Baseline } from './baseline.js';
 import { CheckMode, Config, loadConfig, writeStarterConfig } from './config.js';
 import { Delta, computeDelta } from './delta.js';
-import { dirtyPaths, gitUser, headCommit, isRepo, resolveCommit, snapshotWorkingTree, tag, tagsMatching } from './git.js';
+import { dirtyPaths, gitUser, headCommit, isRepo, mergeBase, resolveCommit, snapshotWorkingTree, tag, tagsMatching } from './git.js';
 import { GuardResult, runGuard } from './guard.js';
 import { writeManifest } from './manifest.js';
 import { MissingResult, findMissing } from './missing.js';
-import { AuditEntry, DeployHistoryRow, DeployOutcome, OrgClient, OrgComponent } from './org.js';
+import { AuditEntry, DeployHistoryRow, DeployOutcome, DeployProgress, OrgClient, OrgComponent, progressLine } from './org.js';
 import { ProjectInfo, readProject } from './project.js';
 import { SourceIndex } from './sourceIndex.js';
 import { cleanTmp, ensureState, tmpDir, updateGitignore } from './state.js';
@@ -26,6 +26,8 @@ export type Context = {
   orgLabel?: string;
   now?: () => Date;
   progress?: (message: string) => void;
+  /** Where a running deploy stands, each time the org is asked. */
+  onDeployProgress?: (progress: DeployProgress) => void;
 };
 
 export type CheckFlags = {
@@ -47,6 +49,8 @@ export type CheckResult = {
   to: string;
   dirty: boolean;
   full: boolean;
+  /** The delta starts from the baseline, as there is no earlier deploy to this org. */
+  fromBaseline: boolean;
   deploy: TypeMap;
   destroy: TypeMap;
   added: TypeMap;
@@ -95,7 +99,23 @@ function base(ctx: Context, p: Prepared, action: ActivityEntry['action']): Activ
 function isProduction(ctx: Context, config: Config): boolean {
   const names = [ctx.orgLabel, ctx.org.alias, ctx.org.username].filter(Boolean).map((s) => String(s).toLowerCase());
   if (config.productionOrgs.some((o) => names.includes(o.toLowerCase()))) return true;
-  return ctx.org.isSandbox === false;
+  // IsSandbox is false for Developer Edition and trial orgs too, and Salesforce treats those
+  // as development orgs.
+  if (ctx.org.isSandbox !== false || ctx.org.organizationType === 'Developer Edition') return false;
+  const trialEnds = ctx.org.trialExpirationDate;
+  return !(trialEnds && new Date(trialEnds).getTime() > now(ctx).getTime());
+}
+
+/** Lower-case keys of the components the baseline recorded at a commit this repository has. */
+function recordedInBaseline(root: string, baseline: Baseline): { keys: Set<string>; commits: string[] } {
+  const keys = new Set<string>();
+  const known = new Map<string, boolean>();
+  for (const [key, entry] of Object.entries(baseline.data.components)) {
+    if (!entry.commit) continue;
+    if (!known.has(entry.commit)) known.set(entry.commit, Boolean(resolveCommit(root, entry.commit)));
+    if (known.get(entry.commit)) keys.add(key.toLowerCase());
+  }
+  return { keys, commits: [...known].filter(([, ok]) => ok).map(([c]) => c) };
 }
 
 /**
@@ -224,14 +244,20 @@ async function runChecks(ctx: Context, p: Prepared, flags: CheckFlags, forDeploy
 
   let from = flags.from;
   const deltaWarnings: string[] = [];
+  let recorded: Set<string> | undefined;
   if (!from) {
     const last = log.lastSuccessfulDeploy(ctx.org.orgId);
     if (last?.to) {
       if (resolveCommit(ctx.root, last.to)) from = last.to;
       else deltaWarnings.push(`The last deploy to this org was from commit ${last.to.slice(0, 7)}, which this repository doesn't have, so the whole source is used.`);
+    } else {
+      // No deploy yet: start where the baseline was taken. The merge base keeps the start on this branch.
+      const b = recordedInBaseline(ctx.root, baseline);
+      from = b.commits.length ? mergeBase(ctx.root, [to, ...b.commits]) : undefined;
+      if (from) recorded = b.keys;
     }
   }
-  ctx.progress?.(from ? `Working out the delta from ${from.slice(0, 7)}` : 'No earlier deploy to this org: using the whole source');
+  ctx.progress?.(from ? `Working out the delta from ${from.slice(0, 7)}` : 'No earlier deploy or baseline for this org: using the whole source');
   const work = tmpDir(ctx.root, 'delta');
   let delta: Delta;
   try {
@@ -242,8 +268,21 @@ async function runChecks(ctx: Context, p: Prepared, flags: CheckFlags, forDeploy
   deltaWarnings.push(...delta.warnings);
   const index = p.index;
   let deploy = delta.deploy;
-  const destroy = config.destructiveChanges === 'none' ? {} : delta.destroy;
+  let destroy = config.destructiveChanges === 'none' ? {} : delta.destroy;
   if (delta.full) deploy = mapFromKeys(index.topLevel().map((c) => c.key));
+  if (recorded) {
+    // What the baseline didn't find in the org still has to go, however old its commit.
+    const known = recorded;
+    const unrecorded = [...index.byKey.values()].filter((c) => !known.has(c.key.toLowerCase()));
+    const adding = new Set(unrecorded.map((c) => c.key));
+    deploy = mergeMaps(deploy, mapFromKeys(unrecorded.filter((c) => !c.parent || !adding.has(c.parent)).map((c) => c.key)));
+    // Only delete what the org is known to have had.
+    const gone = keysOf(destroy);
+    const had = gone.filter((k) => known.has(k.toLowerCase()));
+    if (had.length < gone.length)
+      deltaWarnings.push(`${gone.length - had.length} deleted component(s) are not in your baseline, so nothing is deleted for them in the org.`);
+    destroy = mapFromKeys(had);
+  }
   if (config.destructiveChanges === 'none' && countMembers(delta.destroy))
     warnings.push({ kind: 'note', message: `${countMembers(delta.destroy)} deleted component(s) found, but destructive-changes is none, so nothing will be deleted.` });
 
@@ -382,6 +421,7 @@ async function runChecks(ctx: Context, p: Prepared, flags: CheckFlags, forDeploy
     to,
     dirty,
     full: delta.full,
+    fromBaseline: Boolean(recorded),
     deploy: finalDeploy,
     destroy,
     added,
@@ -484,6 +524,8 @@ export async function deploy(ctx: Context, flags: DeployFlags = {}): Promise<Dep
     const destructivePath = countMembers(r.destroy) ? writeManifest(path.join(work, 'destructiveChanges.xml'), r.destroy, p.config.apiVersion || p.project.sourceApiVersion) : undefined;
     ctx.progress?.(`${checkOnly ? 'Validating' : 'Deploying'} ${countMembers(r.deploy)} component(s)${destructivePath ? ` and deleting ${countMembers(r.destroy)}` : ''}`);
     let outcome: DeployOutcome;
+    let jobId: string | undefined;
+    let lastLine = '';
     try {
       outcome = await ctx.org.deploy({
         manifestPath,
@@ -495,9 +537,15 @@ export async function deploy(ctx: Context, flags: DeployFlags = {}): Promise<Dep
         tests: r.tests.tests,
         waitMinutes: flags.wait || p.config.wait,
         apiVersion: p.config.apiVersion,
+        onProgress: (progress) => {
+          jobId = progress.jobId || jobId;
+          ctx.onDeployProgress?.(progress);
+          const line = progressLine(progress);
+          if (line !== lastLine) ctx.progress?.((lastLine = line));
+        },
       });
     } catch (e) {
-      p.log.append(...r.seen, { ...entry, status: 'Error', message: (e as Error).message });
+      p.log.append(...r.seen, { ...entry, status: 'Error', jobId, message: (e as Error).message });
       p.baseline.save();
       throw e;
     }
@@ -557,7 +605,7 @@ export async function retrieve(ctx: Context, metadata: string[]): Promise<Retrie
   }
 }
 
-export type BaselineResult = { recorded: number; onlyLocal: number; seen: ActivityEntry[] };
+export type BaselineResult = { recorded: number; onlyLocal: number; seen: ActivityEntry[]; commit?: string };
 
 /** Records the org's current dates for every local component, without retrieving files. */
 export async function takeBaseline(ctx: Context, metadata: string[] = []): Promise<BaselineResult> {
@@ -574,6 +622,8 @@ export async function takeBaseline(ctx: Context, metadata: string[] = []): Promi
     const c = [...orgRead.components.values()].find((o) => componentKey(o.type, o.fullName).toLowerCase() === local.key.toLowerCase());
     if (!c) {
       onlyLocal++;
+      // An older record would make the next delta think the org still has it.
+      if (orgRead.typesRead.has(local.type)) p.baseline.remove(local.key);
       continue;
     }
     p.baseline.set(local.key, {
@@ -585,9 +635,14 @@ export async function takeBaseline(ctx: Context, metadata: string[] = []): Promi
     });
     recorded++;
   }
+  // A full baseline also forgets components the project no longer has, so their old commit
+  // doesn't hold the next delta back.
+  if (!wanted)
+    for (const key of Object.keys(p.baseline.data.components))
+      if (!p.index.has(key) && orgRead.typesRead.has(splitKey(key).type)) p.baseline.remove(key);
   p.log.append(...orgRead.seen, { ...base(ctx, p, 'baseline'), status: 'Succeeded', message: `${recorded} component(s) recorded, ${onlyLocal} only in your repo` });
   p.baseline.save();
-  return { recorded, onlyLocal, seen: orgRead.seen };
+  return { recorded, onlyLocal, seen: orgRead.seen, commit: head };
 }
 
 export type InitResult = { configWritten: boolean; gitignoreUpdated: boolean; baselines: { org: string; recorded: number; onlyLocal: number }[] };

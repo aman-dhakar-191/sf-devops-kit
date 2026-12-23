@@ -42,6 +42,11 @@ export function resolveCommit(root: string, ref: string): string | undefined {
   return tryGit(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
 }
 
+/** The newest commit that all of these share, or undefined when they share none. */
+export function mergeBase(root: string, commits: string[]): string | undefined {
+  return tryGit(root, ['merge-base', '--octopus', ...commits]) || undefined;
+}
+
 export function headCommit(root: string): string | undefined {
   return resolveCommit(root, 'HEAD');
 }

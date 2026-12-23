@@ -3,10 +3,22 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type * as vscodeTypes from 'vscode';
-import { CONFIG_FILE, CheckResult, DeployResult, Finding, STATE_DIR, findProjectRoot, formatCheck, headCommit } from '@sf-devops-kit/core';
+import {
+  CONFIG_FILE,
+  CheckResult,
+  DeployFailure,
+  DeployProgress,
+  DeployResult,
+  Finding,
+  STATE_DIR,
+  findProjectRoot,
+  formatCheck,
+  headCommit,
+  progressLine,
+} from '@sf-devops-kit/core';
 import { COMMANDS } from './commands.js';
 import { KnownOrg, OrgFactory, OrgLister, connectOrg, listOrgs } from './orgs.js';
-import { problemsFor } from './problems.js';
+import { locateFailure, problemsFor } from './problems.js';
 import { Runner } from './runner.js';
 import { LastRun, Node, activityLine, activityNodes, statusNodes } from './views.js';
 import { OutsideChangeDetector } from './watch.js';
@@ -72,6 +84,18 @@ function count(map: Record<string, string[]>): number {
   return Object.values(map).reduce((n, v) => n + v.length, 0);
 }
 
+/** "2 component errors, 1 failed test" and the first message, for a notification. */
+function failureSummary(failures: DeployFailure[]): string {
+  const real = failures.filter((f) => !f.warning);
+  const n = (kind: DeployFailure['kind']) => real.filter((f) => f.kind === kind).length;
+  const parts: string[] = [];
+  if (n('component')) parts.push(`${n('component')} component error${n('component') === 1 ? '' : 's'}`);
+  if (n('test')) parts.push(`${n('test')} failed test${n('test') === 1 ? '' : 's'}`);
+  if (n('coverage')) parts.push('not enough test coverage');
+  const first = real[0];
+  return [parts.join(', '), first ? `${first.name ? `${first.name}: ` : ''}${first.message}` : ''].filter(Boolean).join('. ');
+}
+
 function summary(findings: Finding[]): string {
   return findings
     .slice(0, 3)
@@ -102,6 +126,7 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
   let lastRun: LastRun | undefined;
   let running: string | undefined;
   let outside: string[] = [];
+  let live: DeployProgress | undefined;
   const diagnostics = vscode.languages.createDiagnosticCollection('noctan');
   subs.push(diagnostics);
 
@@ -110,11 +135,19 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
     return file ? { command: 'vscode.open', title: 'Open', arguments: [vscode.Uri.file(file)] } : undefined;
   };
 
+  const openFailure = (f: DeployFailure): Node['command'] | undefined => {
+    if (!runner) return undefined;
+    const where = locateFailure(f, { filesOf: (k) => runner.filesOf(k), findFile: (p) => runner.findFile(p) });
+    if (!where) return undefined;
+    const selection = new vscode.Range(where.line, where.column, where.line, where.column);
+    return { command: 'vscode.open', title: 'Open', arguments: [vscode.Uri.file(where.file), { selection }] };
+  };
+
   const buildStatus = (): Node[] => {
     if (!runner || !runner.isConfigured()) return [];
     const { entries, chain } = runner.entries();
     const t = runner.target();
-    return statusNodes({ configured: true, configError: runner.config().error, org: t.org, orgSource: t.source, entries, chain, lastRun, running, outside, openFor });
+    return statusNodes({ configured: true, configError: runner.config().error, org: t.org, orgSource: t.source, entries, chain, lastRun, running, live, outside, openFor, openFailure });
   };
   const buildActivity = (): Node[] => (runner ? activityNodes(runner.entries().entries) : []);
 
@@ -133,9 +166,9 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
     diagnostics.clear();
     if (!runner) return;
     const byFile = new Map<string, vscodeTypes.Diagnostic[]>();
-    for (const p of problemsFor(r, runner.root, (k) => runner.filesOf(k))) {
+    for (const p of problemsFor(r, runner.root, (k) => runner.filesOf(k), (f) => runner.findFile(f))) {
       const d = new vscode.Diagnostic(
-        new vscode.Range(p.line, 0, p.line, 1000),
+        new vscode.Range(p.line, p.column || 0, p.line, 1000),
         p.message,
         p.severity === 'error' ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning,
       );
@@ -148,7 +181,7 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
 
   // One noctan command at a time: two deploys at once would race on the log and the baseline.
   let busy = false;
-  async function step<T>(title: string, work: () => Promise<T>): Promise<T | undefined> {
+  async function step<T>(title: string, work: (report: (message: string) => void) => Promise<T>): Promise<T | undefined> {
     if (!runner) {
       void vscode.window.showWarningMessage('Open a folder with an sfdx-project.json to use noctan.');
       return undefined;
@@ -162,7 +195,9 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
     statusTree.refresh();
     output.appendLine(`\n${new Date().toISOString()}  ${title}`);
     try {
-      return await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `noctan: ${title}` }, () => work());
+      return await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `noctan: ${title}` }, (progress) =>
+        work((message) => progress.report({ message })),
+      );
     } catch (e) {
       const msg = (e as Error).message || String(e);
       output.appendLine(`Error: ${msg}`);
@@ -172,6 +207,7 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
     } finally {
       busy = false;
       running = undefined;
+      live = undefined;
       refresh();
     }
   }
@@ -341,7 +377,7 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
         const n = count(r.deploy);
         const del = count(r.destroy);
         if (!n && !del) {
-          void vscode.window.showInformationMessage(`noctan: nothing to deploy to ${org}. It has everything since your last deploy.`);
+          void vscode.window.showInformationMessage(`noctan: nothing to deploy to ${org}. It has everything since your ${r.fromBaseline ? 'baseline' : 'last deploy'}.`);
           return r;
         }
         const tests = r.tests.testLevel ? ` Tests: ${r.tests.testLevel}${r.tests.tests.length ? ` (${r.tests.tests.join(', ')})` : ''}.` : '';
@@ -357,14 +393,27 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
         checkOnly = pick === 'Validate Only';
         includeUncommitted = r.dirty;
       }
-      const d = await step(checkOnly ? 'Validate' : 'Deploy', () => runner!.deploy({ allowOverwrite, includeUncommitted, checkOnly }));
-      if (!d) return undefined;
+      const d = await step(checkOnly ? 'Validate' : 'Deploy', (report) =>
+        runner!.deploy({ allowOverwrite, includeUncommitted, checkOnly }, (progress) => {
+          live = progress;
+          report(progressLine(progress));
+          statusTree.refresh();
+        }),
+      );
+      if (!d) {
+        // The error is in the activity log; show that rather than the check before it.
+        lastRun = undefined;
+        refresh();
+        return undefined;
+      }
       afterRun('deploy', d);
       if (d.blocking.length) {
         void vscode.window.showErrorMessage(`noctan: nothing deployed. ${summary(d.blocking)}`, 'Show Problems');
       } else if (d.outcome && !d.outcome.success) {
-        const pick = await vscode.window.showErrorMessage(`noctan: ${checkOnly ? 'validation' : 'deploy'} failed (${d.outcome.status}). ${d.outcome.errors[0] || ''}`, 'Show Output');
-        if (pick === 'Show Output') output.show(true);
+        const why = d.outcome.failures?.length ? failureSummary(d.outcome.failures) : d.outcome.errors[0] || '';
+        const pick = await vscode.window.showErrorMessage(`noctan: ${checkOnly ? 'validation' : 'deploy'} failed. ${why}`, 'Show Problems', 'Show Output');
+        if (pick === 'Show Problems') await vscode.commands.executeCommand('workbench.actions.view.problems');
+        else if (pick === 'Show Output') output.show(true);
       } else if (d.outcome) {
         void vscode.window.showInformationMessage(
           `noctan: ${checkOnly ? 'validation passed' : `deployed ${count(d.deploy)} component(s) to ${org}`}${d.tag ? `, tagged ${d.tag}` : ''}.`,

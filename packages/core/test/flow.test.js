@@ -207,3 +207,96 @@ test('a repo without git or without commits gives a clear error', async () => {
   await assert.rejects(() => check({ root: fresh, org }), /no commits yet/);
   assert.ok(existsSync(root));
 });
+
+test('Developer Edition and trial orgs are not production unless listed', async () => {
+  const cases = [
+    [{ organizationType: 'Developer Edition' }, false],
+    [{ organizationType: 'Enterprise Edition', trialExpirationDate: '2027-01-30T00:00:00.000+0000' }, false],
+    [{ organizationType: 'Enterprise Edition', trialExpirationDate: '2020-01-30T00:00:00.000+0000' }, true],
+    [{ organizationType: 'Enterprise Edition' }, true],
+  ];
+  for (const [info, production] of cases) {
+    const { root, org, ctx } = setup();
+    Object.assign(org, { isSandbox: false }, info);
+    writeFileSync(path.join(root, '.sf-devops-kit.yml'), 'test-level: NoTestRun\n');
+    commit(root, 'config');
+    const r = await check(ctx);
+    assert.equal(r.tests.testLevel, production ? 'RunLocalTests' : 'NoTestRun', JSON.stringify(info));
+  }
+  const { root, org, ctx } = setup();
+  Object.assign(org, { isSandbox: false, organizationType: 'Developer Edition' });
+  writeFileSync(path.join(root, '.sf-devops-kit.yml'), 'production-orgs: [uat]\ntest-level: NoTestRun\n');
+  commit(root, 'config');
+  assert.equal((await check(ctx)).tests.testLevel, 'RunLocalTests', 'listed in production-orgs');
+});
+
+const inOrg = (org, name) => org.put(`ApexClass:${name}`, classFiles(name, `public class ${name} {}`), { byId: org.userId, byName: 'Priya' });
+
+test('a baseline is where the first delta starts, and what it did not find still goes', async () => {
+  const { root, org, ctx, first } = setup();
+  for (const name of ['Foo', 'FooTest', 'AccountService']) inOrg(org, name);
+  org.put('CustomField:Account.Region__c', {}, { byId: org.userId, byName: 'Priya' });
+  writeClass(root, 'OnlyLocal', 'public class OnlyLocal {}');
+  const second = commit(root, 'not in the org yet');
+  await takeBaseline(ctx);
+
+  const same = await check(ctx);
+  assert.equal(same.full, false);
+  assert.equal(same.fromBaseline, true);
+  assert.equal(same.from, second);
+  assert.deepEqual(same.deploy, { ApexClass: ['OnlyLocal'] });
+  assert.match(formatCheck(same), /since your baseline: 1 to deploy/);
+  assert.notEqual(same.from, first);
+
+  writeClass(root, 'Foo', 'public class Foo {\n  public Integer a() { return 2; }\n}');
+  commit(root, 'change foo');
+  const r = await deploy(ctx);
+  assert.ok(r.deployed, formatCheck(r));
+  assert.deepEqual(r.deploy, { ApexClass: ['Foo', 'OnlyLocal'] });
+
+  const next = await check(ctx);
+  assert.equal(next.fromBaseline, false, 'then the last deploy takes over');
+  assert.deepEqual(next.deploy, {});
+});
+
+test('after a baseline, only what the org had is deleted', async () => {
+  const { root, org, ctx } = setup();
+  for (const name of ['Foo', 'FooTest', 'AccountService']) inOrg(org, name);
+  writeClass(root, 'Draft', 'public class Draft {}');
+  commit(root, 'draft, not in the org');
+  await takeBaseline(ctx);
+  sh(root, 'rm', '-q', ...['Draft', 'FooTest'].flatMap((n) => [`force-app/main/default/classes/${n}.cls`, `force-app/main/default/classes/${n}.cls-meta.xml`]));
+  commit(root, 'remove');
+  const r = await check(ctx);
+  assert.deepEqual(r.destroy, { ApexClass: ['FooTest'] });
+  assert.match(formatCheck(r), /not in your baseline/);
+});
+
+test('recording one component does not hide the others from the first delta', async () => {
+  const { org, ctx } = setup();
+  inOrg(org, 'Foo');
+  await takeBaseline(ctx, ['ApexClass:Foo']);
+  const r = await check(ctx);
+  assert.equal(r.fromBaseline, true);
+  assert.deepEqual(r.deploy.ApexClass, ['AccountService', 'FooTest']);
+});
+
+test('progress is passed on, and a lost deploy is logged with its job id', async () => {
+  const { root, org, ctx } = setup();
+  const seen = [];
+  const lines = [];
+  ctx.onDeployProgress = (p) => seen.push(p);
+  ctx.progress = (m) => lines.push(m);
+  const step = { jobId: '0Af000000000XYZ', status: 'InProgress', componentsDeployed: 2, componentsTotal: 3, componentErrors: 0, testsCompleted: 1, testsTotal: 4, testErrors: 1, failures: [] };
+  org.onDeploy = async (req) => {
+    req.onProgress(step);
+    req.onProgress(step);
+    throw new Error('The client has timed out.');
+  };
+  await assert.rejects(() => deploy(ctx), /timed out/);
+  assert.equal(seen.length, 2);
+  assert.deepEqual(lines.filter((l) => /^Components:/.test(l)), ['Components: 2 of 3 deployed. Tests: 1 passed, 1 failed, of 4']);
+  const entry = new ActivityLog(root).read().at(-1);
+  assert.equal(entry.status, 'Error');
+  assert.equal(entry.jobId, '0Af000000000XYZ');
+});

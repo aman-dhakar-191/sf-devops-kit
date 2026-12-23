@@ -1,6 +1,7 @@
 // Everything the core asks of a Salesforce org, behind one interface so tests can use a fake.
 import path from 'node:path';
 import type { Connection } from '@salesforce/core';
+import { Duration } from '@salesforce/kit';
 import { ComponentSet, RegistryAccess } from '@salesforce/source-deploy-retrieve';
 import { TypeMap } from './util.js';
 
@@ -35,7 +36,50 @@ export type DeployRequest = {
   tests?: string[];
   waitMinutes: number;
   apiVersion?: string;
+  /** Called as soon as the org has the deploy, then each time its status is read. */
+  onProgress?: (progress: DeployProgress) => void;
 };
+
+/** One thing the org says is wrong with a deploy. */
+export type DeployFailure = {
+  kind: 'component' | 'test' | 'coverage' | 'deploy';
+  /** Metadata type and name, when the org names them. For coverage, name only. */
+  type?: string;
+  name?: string;
+  method?: string;
+  /** Path the org reports, such as classes/Foo.cls. */
+  fileName?: string;
+  /** 1-based. */
+  line?: number;
+  column?: number;
+  stackTrace?: string;
+  warning?: boolean;
+  message: string;
+};
+
+/** Where a running deploy stands. */
+export type DeployProgress = {
+  jobId?: string;
+  /** Pending, InProgress, Succeeded, Failed, ... */
+  status: string;
+  componentsDeployed: number;
+  componentsTotal: number;
+  componentErrors: number;
+  testsCompleted: number;
+  testsTotal: number;
+  testErrors: number;
+  /** What the org says it is doing, for example the test it is running. */
+  detail?: string;
+  failures: DeployFailure[];
+};
+
+/** The deploy reached the org, then reading its result failed, so the org may still be running it. */
+export class DeployError extends Error {
+  constructor(message: string, readonly jobId: string | undefined) {
+    super(message);
+    this.name = 'DeployError';
+  }
+}
 
 export type DeployOutcome = {
   jobId?: string;
@@ -45,6 +89,7 @@ export type DeployOutcome = {
   componentsDeployed?: number;
   testsRun?: number;
   testFailures?: string[];
+  failures?: DeployFailure[];
 };
 
 export type Dependency = { component: string; usedBy: string };
@@ -65,6 +110,10 @@ export interface OrgClient {
   readonly userId: string;
   readonly alias?: string;
   readonly isSandbox?: boolean;
+  /** Organization.OrganizationType, such as "Developer Edition". */
+  readonly organizationType?: string;
+  /** Set while the org is a trial. */
+  readonly trialExpirationDate?: string;
   listMetadata(types: string[]): Promise<OrgComponent[]>;
   queryAuditTrail(since: string): Promise<AuditEntry[]>;
   retrieve(members: TypeMap, outputDir: string, opts?: { merge?: boolean; sourceDirs?: string[] }): Promise<RetrievedFile[]>;
@@ -75,6 +124,114 @@ export interface OrgClient {
 
 const soqlString = (s: string) => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 
+const many = <T>(v: unknown): T[] => (v === undefined || v === null ? [] : Array.isArray(v) ? (v as T[]) : [v as T]);
+// SOAP gives an empty element as an object, so only real strings and numbers count.
+const text = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
+const num = (v: unknown): number => Number(v) || 0;
+
+type RawDetails = {
+  componentFailures?: unknown;
+  runTestResult?: { failures?: unknown; codeCoverageWarnings?: unknown };
+};
+
+type RawStatus = {
+  status?: unknown;
+  success?: unknown;
+  stateDetail?: unknown;
+  errorMessage?: unknown;
+  numberComponentsDeployed?: unknown;
+  numberComponentsTotal?: unknown;
+  numberComponentErrors?: unknown;
+  numberTestsCompleted?: unknown;
+  numberTestsTotal?: unknown;
+  numberTestErrors?: unknown;
+  details?: RawDetails;
+};
+
+/** Component errors and test failures, as far as the org has reported them. */
+function failuresIn(details: RawDetails | undefined): DeployFailure[] {
+  const out: DeployFailure[] = [];
+  for (const f of many<Record<string, unknown>>(details?.componentFailures)) {
+    out.push({
+      kind: 'component',
+      type: text(f.componentType),
+      name: text(f.fullName),
+      fileName: text(f.fileName),
+      line: num(f.lineNumber) || undefined,
+      column: num(f.columnNumber) || undefined,
+      warning: f.problemType === 'Warning' || undefined,
+      message: text(f.problem) || 'failed',
+    });
+  }
+  for (const t of many<Record<string, unknown>>(details?.runTestResult?.failures)) {
+    out.push({
+      kind: 'test',
+      type: 'ApexClass',
+      name: text(t.name),
+      method: text(t.methodName),
+      stackTrace: text(t.stackTrace),
+      message: text(t.message) || 'failed',
+    });
+  }
+  return out;
+}
+
+/** Why a finished deploy failed: the above, plus coverage shortfalls and the org's own message. */
+function finalFailures(r: RawStatus): DeployFailure[] {
+  const out = failuresIn(r.details);
+  if (r.success === true || r.success === 'true') return out;
+  for (const w of many<Record<string, unknown>>(r.details?.runTestResult?.codeCoverageWarnings)) {
+    out.push({ kind: 'coverage', name: text(w.name), message: text(w.message) || 'Not enough test coverage.' });
+  }
+  const message = text(r.errorMessage);
+  if (message) out.push({ kind: 'deploy', message });
+  return out;
+}
+
+export function toProgress(r: RawStatus, jobId?: string): DeployProgress {
+  return {
+    jobId,
+    status: text(r.status) || 'Pending',
+    componentsDeployed: num(r.numberComponentsDeployed),
+    componentsTotal: num(r.numberComponentsTotal),
+    componentErrors: num(r.numberComponentErrors),
+    testsCompleted: num(r.numberTestsCompleted),
+    testsTotal: num(r.numberTestsTotal),
+    testErrors: num(r.numberTestErrors),
+    detail: text(r.stateDetail),
+    failures: failuresIn(r.details),
+  };
+}
+
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+export function componentsText(p: DeployProgress): string {
+  return `${p.componentsDeployed} of ${p.componentsTotal} deployed${p.componentErrors ? `, ${count(p.componentErrors, 'error')}` : ''}`;
+}
+
+export function testsText(p: DeployProgress): string {
+  return `${p.testsCompleted} passed${p.testErrors ? `, ${p.testErrors} failed` : ''}, of ${p.testsTotal}`;
+}
+
+/** One line for a spinner or a notification. */
+export function progressLine(p: DeployProgress): string {
+  if (p.status === 'Pending') return 'Waiting for the org to start';
+  const parts = [`Components: ${componentsText(p)}`];
+  if (p.testsTotal) parts.push(`Tests: ${testsText(p)}`);
+  return parts.join('. ');
+}
+
+export function testFailureText(f: DeployFailure): string {
+  return `${f.name}.${f.method}: ${f.message}`;
+}
+
+export function failureText(f: DeployFailure): string {
+  if (f.kind === 'test') return testFailureText(f);
+  if (f.kind === 'component') return `${f.type || ''} ${f.name || ''}${f.line ? ` line ${f.line}` : ''}: ${f.message}`.trim();
+  if (f.kind === 'coverage') return f.name ? `${f.name}: ${f.message}` : f.message;
+  return f.message;
+}
+
 export class SalesforceOrg implements OrgClient {
   private constructor(
     private readonly conn: Connection,
@@ -83,19 +240,30 @@ export class SalesforceOrg implements OrgClient {
     readonly userId: string,
     readonly alias: string | undefined,
     readonly isSandbox: boolean | undefined,
+    readonly organizationType?: string,
+    readonly trialExpirationDate?: string,
   ) {}
 
   static async connect(conn: Connection, orgId: string, alias?: string): Promise<SalesforceOrg> {
     const username = conn.getUsername() || '';
     const user = await conn.query<{ Id: string }>(`SELECT Id FROM User WHERE Username = ${soqlString(username)} LIMIT 1`);
-    let isSandbox: boolean | undefined;
+    let info: { IsSandbox?: boolean; OrganizationType?: string; TrialExpirationDate?: string | null } | undefined;
     try {
-      const org = await conn.query<{ IsSandbox: boolean }>('SELECT IsSandbox FROM Organization LIMIT 1');
-      isSandbox = org.records[0]?.IsSandbox;
+      const org = await conn.query<NonNullable<typeof info>>('SELECT IsSandbox, OrganizationType, TrialExpirationDate FROM Organization LIMIT 1');
+      info = org.records[0];
     } catch {
-      isSandbox = undefined;
+      info = undefined;
     }
-    return new SalesforceOrg(conn, orgId, username, user.records[0]?.Id || '', alias, isSandbox);
+    return new SalesforceOrg(
+      conn,
+      orgId,
+      username,
+      user.records[0]?.Id || '',
+      alias,
+      info?.IsSandbox,
+      info?.OrganizationType,
+      info?.TrialExpirationDate || undefined,
+    );
   }
 
   async listMetadata(types: string[]): Promise<OrgComponent[]> {
@@ -185,18 +353,38 @@ export class SalesforceOrg implements OrgClient {
         rollbackOnError: true,
       },
     });
-    const result = await op.pollStatus({ timeout: { quantity: req.waitMinutes, unit: 'minutes' } as never, frequency: { quantity: 3, unit: 'seconds' } as never });
+    const jobId = op.id;
+    const report = (status: RawStatus) => {
+      try {
+        req.onProgress?.(toProgress(status, jobId));
+      } catch {
+        // Showing progress must never stop the deploy.
+      }
+    };
+    report({ status: 'Pending' });
+    op.onUpdate((status) => report(status as unknown as RawStatus));
+    let result;
+    try {
+      // The library takes Durations: with anything else it gives up at once.
+      result = await op.pollStatus({ frequency: Duration.seconds(3), timeout: Duration.minutes(req.waitMinutes) });
+    } catch (e) {
+      throw new DeployError(
+        `${(e as Error).message} The deploy was sent${jobId ? ` (job ${jobId})` : ''} and may still be running: check Setup > Deployment Status in the org.`,
+        jobId,
+      );
+    }
     const r = result.response;
-    const failures = ([] as unknown[]).concat(r.details?.componentFailures || []) as { componentType?: string; fullName?: string; problem?: string; lineNumber?: string }[];
-    const testFailures = ([] as unknown[]).concat(r.details?.runTestResult?.failures || []) as { name?: string; methodName?: string; message?: string }[];
+    report(r as unknown as RawStatus);
+    const failures = finalFailures(r as unknown as RawStatus);
     return {
       jobId: r.id,
       status: String(r.status),
       success: Boolean(r.success),
-      errors: failures.map((f) => `${f.componentType || ''} ${f.fullName || ''}${f.lineNumber ? ` line ${f.lineNumber}` : ''}: ${f.problem || ''}`.trim()),
+      errors: failures.filter((f) => f.kind !== 'test').map(failureText),
       componentsDeployed: Number(r.numberComponentsDeployed || 0),
       testsRun: Number(r.numberTestsCompleted || 0),
-      testFailures: testFailures.map((t) => `${t.name}.${t.methodName}: ${t.message}`),
+      testFailures: failures.filter((f) => f.kind === 'test').map(testFailureText),
+      failures,
     };
   }
 
