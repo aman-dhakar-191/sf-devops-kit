@@ -1,6 +1,6 @@
 // A whole backup through the real Salesforce libraries, with only the org connection faked.
 // Run by the core's tests, and by verify-noctan-packages.sh against the built packages:
-//   node tools/backup-smoke.mjs <folder of an installed @sf-devops-kit/core>
+//   node tools/backup-smoke.mjs <folder of the core: the package, or the plugin's lib/core>
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -63,7 +63,9 @@ function fakeConnection(JSZip, state) {
 }
 
 export async function runBackupSmoke(coreDir) {
-  const entry = path.resolve(coreDir, 'lib/index.js');
+  // A package folder, or the built code itself, as the plugin carries it in lib/core.
+  const entry = ['lib/index.js', 'index.js'].map((p) => path.resolve(coreDir, p)).find(existsSync);
+  assert.ok(entry, `no core in ${coreDir}`);
   const core = await import(pathToFileURL(entry).href);
   const sdr = createRequire(entry).resolve('@salesforce/source-deploy-retrieve');
   const JSZip = createRequire(sdr)('jszip');
