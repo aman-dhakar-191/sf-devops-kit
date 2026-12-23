@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Builds the two installable noctan files into dist/noctan/:
-#   noctan-sf-plugin-<version>.tgz   sf plugin, with the core bundled inside it
+#   noctan-sf-plugin-<version>.tgz   sf plugin, with the core's code inside it
 #   noctan-vscode-<version>.vsix     VS Code extension, with all its dependencies inside it
 # Nothing is published. Run it from the repository root after `npm install && npm run build`.
 #
 # The core (@sf-devops-kit/core) is not on npm, so neither file may look it up there:
-# - the plugin tarball carries the core as a bundled dependency, and lists the core's own
+# - the plugin tarball carries the core's code in lib/core, and lists the core's own
 #   dependencies as its own, so `sf plugins install` fetches those from npm as usual;
 # - the .vsix carries a full node_modules, installed from a tarball of the core.
 set -euo pipefail
@@ -32,25 +32,38 @@ mv "$core_tgz" "$work/core.tgz"
 core_tgz="$work/core.tgz"
 echo "Core packed: $(tar -tzf "$core_tgz" | wc -l) files"
 
-# 2. The sf plugin.
+# 2. The sf plugin, with the core's code inside its own lib/. It is not a bundled package:
+# installing a newer plugin over an older one, npm keeps the old bundled copy.
 plugin="$work/plugin"
-mkdir -p "$plugin/node_modules/@sf-devops-kit/core"
-cp -R "$root/packages/plugin/lib" "$plugin/lib"
+mkdir -p "$plugin/lib/core"
+cp -R "$root/packages/plugin/lib/." "$plugin/lib/"
 cp "$root/packages/plugin/README.md" "$root/packages/plugin/package.json" "$plugin/"
 if [[ -f "$root/packages/plugin/oclif.manifest.json" ]]; then
   cp "$root/packages/plugin/oclif.manifest.json" "$plugin/"
 fi
-tar -xzf "$core_tgz" --strip-components=1 -C "$plugin/node_modules/@sf-devops-kit/core"
-node - "$plugin/package.json" "$root/packages/core/package.json" <<'NODE'
+tar -xzf "$core_tgz" --strip-components=2 -C "$plugin/lib/core" package/lib
+node - "$plugin" "$root/packages/core/package.json" <<'NODE'
 const fs = require('node:fs');
-const [file, coreFile] = process.argv.slice(2);
-const pkg = JSON.parse(fs.readFileSync(file, 'utf8'));
+const path = require('node:path');
+const [dir, coreFile] = process.argv.slice(2);
 const core = JSON.parse(fs.readFileSync(coreFile, 'utf8'));
-// The core's own dependencies become the plugin's, so npm installs them next to it.
+// Point the plugin's imports at the copy of the core in lib/core.
+const lib = path.join(dir, 'lib');
+for (const name of fs.readdirSync(lib, { recursive: true })) {
+  const file = path.join(lib, name);
+  if (name.split(path.sep)[0] === 'core' || !/\.(js|d\.ts)$/.test(name)) continue;
+  let to = path.relative(path.dirname(file), path.join(lib, 'core', 'index.js')).split(path.sep).join('/');
+  if (!to.startsWith('.')) to = `./${to}`;
+  const text = fs.readFileSync(file, 'utf8');
+  const next = text.replace(/(['"])@sf-devops-kit\/core\1/g, (_, quote) => `${quote}${to}${quote}`);
+  if (next !== text) fs.writeFileSync(file, next);
+}
+const file = path.join(dir, 'package.json');
+const pkg = JSON.parse(fs.readFileSync(file, 'utf8'));
+// The core's own dependencies become the plugin's.
 const deps = { ...core.dependencies, ...pkg.dependencies };
-deps[core.name] = core.version;
+delete deps[core.name];
 pkg.dependencies = Object.fromEntries(Object.entries(deps).sort(([a], [b]) => a.localeCompare(b)));
-pkg.bundleDependencies = [core.name];
 delete pkg.devDependencies;
 delete pkg.scripts;
 fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + '\n');
@@ -60,8 +73,8 @@ plugin_version="$(node -p "require('$plugin/package.json').version")"
 mv "$work"/sf-devops-kit-plugin-*.tgz "$out/noctan-sf-plugin-$plugin_version.tgz"
 # List to a file first: grep -q stopping early would break the pipe under pipefail.
 tar -tzf "$out/noctan-sf-plugin-$plugin_version.tgz" >"$work/plugin-files.txt"
-if ! grep -qx 'package/node_modules/@sf-devops-kit/core/lib/index.js' "$work/plugin-files.txt"; then
-  echo "The plugin tarball does not contain the bundled core." >&2
+if ! grep -qx 'package/lib/core/index.js' "$work/plugin-files.txt"; then
+  echo "The plugin tarball does not contain the core." >&2
   exit 1
 fi
 echo "Built dist/noctan/noctan-sf-plugin-$plugin_version.tgz"

@@ -2,7 +2,7 @@
 # Checks the files that tools/package-noctan.sh built in dist/noctan/.
 #
 # Always: the .vsix holds the extension and every module it loads, and the plugin tarball
-# holds the bundled core.
+# holds the core.
 # When CODE_BIN points at a VS Code `code` binary: installs the .vsix into a throwaway profile.
 # When the `sf` CLI is on PATH: installs the plugin tarball and runs `sf noctan --help`.
 set -euo pipefail
@@ -35,11 +35,15 @@ echo "$(unzip -l "$vsix" | tail -n 1 | awk '{print $2}') files, $(du -h "$vsix" 
 echo "== plugin tarball contents"
 mkdir "$tmp/plugin"
 tar -xzf "$plugin_tgz" -C "$tmp/plugin"
-[[ -f "$tmp/plugin/package/node_modules/@sf-devops-kit/core/lib/index.js" ]] || { echo "The core is not bundled in the plugin tarball" >&2; exit 1; }
+[[ -f "$tmp/plugin/package/lib/core/index.js" ]] || { echo "The core is not in the plugin tarball" >&2; exit 1; }
+if grep -rEl "['\"]@sf-devops-kit/core['\"]" "$tmp/plugin/package/lib"; then
+  echo "These files still import @sf-devops-kit/core, which the tarball does not carry as a package." >&2
+  exit 1
+fi
 node -e "
   const p = require(process.argv[1]);
-  if (!p.bundleDependencies || !p.bundleDependencies.includes('@sf-devops-kit/core')) throw new Error('core is not a bundled dependency');
-  console.log(p.name + ' ' + p.version + ', bundles ' + p.bundleDependencies.join(', '));
+  if (p.dependencies['@sf-devops-kit/core'] || p.bundleDependencies) throw new Error('the core must not be a separate package');
+  console.log(p.name + ' ' + p.version + ', core in lib/core');
 " "$tmp/plugin/package/package.json"
 
 if [[ -n "${CODE_BIN:-}" ]]; then
@@ -76,7 +80,7 @@ if command -v sf >/dev/null 2>&1; then
   want="${want#noctan-sf-plugin-}"
   data="${SF_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/sf}"
   releases=https://github.com/aman-dhakar-191/sf-devops-kit/releases/download
-  for from in 0.1.1 0.2.0; do
+  for from in 0.1.1 0.2.0 0.2.1; do
     echo "== upgrading from $from to $want"
     echo y | sf plugins install "$releases/noctan-v$from/noctan-sf-plugin-$from.tgz"
     echo y | sf plugins install "$url"

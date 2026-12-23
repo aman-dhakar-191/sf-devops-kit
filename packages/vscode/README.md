@@ -6,7 +6,7 @@ The same checks as `sf noctan`, on the same core package: before each deploy it 
 org for changes someone else made, checks that the pieces your code uses are there, deploys
 only what changed since your last deploy to that org, and keeps a log of every deploy.
 
-> Status: v0.2.1, preview. Not on the Marketplace. The org calls (deploy, retrieve,
+> Status: v0.2.2, preview. Not on the Marketplace. The org calls (deploy, retrieve,
 > org dates, Setup Audit Trail, dependency lookup) come from the core and have only been tested
 > against a fake org so far.
 
@@ -97,7 +97,7 @@ Needs VS Code 1.101 or later. The extension isn't on the Marketplace: get
 **Install from VSIX...** and pick the file. From a terminal:
 
 ```
-code --install-extension noctan-vscode-0.2.1.vsix
+code --install-extension noctan-vscode-0.2.2.vsix
 ```
 
 Everything the extension needs is inside the file. It doesn't need the sf plugin, but it
