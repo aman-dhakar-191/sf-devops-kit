@@ -1,5 +1,5 @@
 // The parts of `sf noctan update` that change the machine. Tests swap them out.
-import { execFile } from 'node:child_process';
+import { exec, execFile } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -10,8 +10,10 @@ const EXTENSION = 'noctan.noctan-vscode';
 
 /** VS Code's command line. On Windows it is a .cmd file, which needs the shell. */
 async function code(args: string[]): Promise<string> {
-  const windows = process.platform === 'win32';
-  const { stdout } = await promisify(execFile)('code', windows ? args.map((a) => `"${a}"`) : args, { shell: windows });
+  const { stdout } =
+    process.platform === 'win32'
+      ? await promisify(exec)(['code', ...args.map((a) => `"${a}"`)].join(' '))
+      : await promisify(execFile)('code', args);
   return stdout;
 }
 

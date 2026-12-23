@@ -170,15 +170,14 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
 
   const schedule = () => ({ everyMinutes: settings().get<number>('backup.everyMinutes') || 0, dailyAt: settings().get<string>('backup.dailyAt') || '' });
 
-  const openKept = (file: string, orgCopy: string): NonNullable<Node['command']> => ({
-    command: 'vscode.diff',
-    title: 'Compare with the Org',
-    arguments: [
-      vscode.Uri.file(path.join(runner!.root, file)),
-      vscode.Uri.file(path.join(runner!.root, orgCopy)),
-      `${path.basename(file)}: yours ↔ org`,
-    ],
-  });
+  // With no local file (you deleted it, or it is new and only copied), show the org's copy alone.
+  const openKept = (file: string, orgCopy: string): NonNullable<Node['command']> => {
+    const mine = path.join(runner!.root, file);
+    const theirs = vscode.Uri.file(path.join(runner!.root, orgCopy));
+    return existsSync(mine)
+      ? { command: 'vscode.diff', title: 'Compare with the Org', arguments: [vscode.Uri.file(mine), theirs, `${path.basename(file)}: yours ↔ org`] }
+      : { command: 'vscode.open', title: "Open the Org's Copy", arguments: [theirs] };
+  };
 
   const buildStatus = (): Node[] => {
     if (!runner || !runner.isConfigured()) return [];
