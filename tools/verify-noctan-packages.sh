@@ -84,7 +84,8 @@ if command -v sf >/dev/null 2>&1; then
     echo "== upgrading from $from to $want"
     echo y | sf plugins install "$releases/noctan-v$from/noctan-sf-plugin-$from.tgz"
     echo y | sf plugins install "$url"
-    listed="$(sf plugins)"
+    # sf colours the version, so take the colour codes out before matching.
+    listed="$(sf plugins | sed 's/\x1b\[[0-9;]*m//g')"
     echo "$listed"
     help="$(sf noctan backup --help 2>&1; sf noctan update --help 2>&1)" || true
     if ! grep -q "sf-devops-kit-plugin $want" <<<"$listed" || grep -q 'does not provide an export' <<<"$help"; then
