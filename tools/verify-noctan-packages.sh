@@ -28,6 +28,8 @@ done
   if (typeof ext.activate !== 'function') throw new Error('lib/extension.js has no activate()');
   console.log('Loaded lib/extension.js from the .vsix with all its imports');
 " "$tmp/vsix/extension/lib/extension.js")
+# Loading is not enough: some libraries read their own files only once they are used.
+node "$root/tools/check-vsix.mjs" "$tmp/vsix/extension"
 echo "$(unzip -l "$vsix" | tail -n 1 | awk '{print $2}') files, $(du -h "$vsix" | cut -f1)"
 
 echo "== plugin tarball contents"

@@ -87,9 +87,8 @@ cat >"$ext/.vscodeignore" <<'IGNORE'
 **/*.ts
 !**/*.d.ts
 **/.github/**
-**/*.md
-!README.md
 IGNORE
+# Never ignore **/*.md here: libraries such as sfdx-git-delta read their messages from .md files.
 ext_version="$(node -p "require('$ext/package.json').version")"
 (cd "$ext" && npm install --omit=dev --no-audit --no-fund --no-package-lock --loglevel=error)
 if [[ -L "$ext/node_modules/@sf-devops-kit/core" || ! -f "$ext/node_modules/@sf-devops-kit/core/lib/index.js" ]]; then
@@ -100,5 +99,14 @@ vsce_version="${VSCE_VERSION:-3}"
 (cd "$ext" && npx --yes "@vscode/vsce@$vsce_version" package --skip-license \
   --out "$out/noctan-vscode-$ext_version.vsix")
 echo "Built dist/noctan/noctan-vscode-$ext_version.vsix"
+# Every file a library ships must be inside, apart from source maps, TypeScript sources and .github.
+(cd "$ext" && find node_modules -type f ! -name '*.map' ! \( -name '*.ts' ! -name '*.d.ts' \) ! -path '*/.github/*' | LC_ALL=C sort) >"$work/staged.txt"
+unzip -Z1 "$out/noctan-vscode-$ext_version.vsix" | sed -n 's|^extension/||p' | LC_ALL=C sort >"$work/packed.txt"
+LC_ALL=C comm -23 "$work/staged.txt" "$work/packed.txt" >"$work/left-out.txt"
+if [[ -s "$work/left-out.txt" ]]; then
+  echo "$(wc -l <"$work/left-out.txt") library file(s) were left out of the .vsix, for example:" >&2
+  sed -n '1,40p' "$work/left-out.txt" >&2
+  exit 1
+fi
 
 ls -la "$out"
