@@ -9,6 +9,7 @@ export const COMMANDS = [
   'noctan.backup',
   'noctan.chooseBackup',
   'noctan.backupAdd',
+  'noctan.showRun',
   'noctan.selectOrg',
   'noctan.refresh',
   'noctan.showOutput',

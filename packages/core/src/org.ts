@@ -1,4 +1,6 @@
 // Everything the core asks of a Salesforce org, behind one interface so tests can use a fake.
+import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Connection } from '@salesforce/core';
 import { Duration } from '@salesforce/kit';
@@ -27,6 +29,13 @@ export type AuditEntry = {
 };
 
 export type RetrievedFile = { type: string; fullName: string; filePath: string };
+
+export type RetrieveOptions = {
+  merge?: boolean;
+  sourceDirs?: string[];
+  /** Something the org says it could not include, when the rest still came. */
+  onProblem?: (message: string) => void;
+};
 
 export type DeployRequest = {
   manifestPath: string;
@@ -118,7 +127,7 @@ export interface OrgClient {
   readonly trialExpirationDate?: string;
   listMetadata(types: string[]): Promise<OrgComponent[]>;
   queryAuditTrail(since: string): Promise<AuditEntry[]>;
-  retrieve(members: TypeMap, outputDir: string, opts?: { merge?: boolean; sourceDirs?: string[] }): Promise<RetrievedFile[]>;
+  retrieve(members: TypeMap, outputDir: string, opts?: RetrieveOptions): Promise<RetrievedFile[]>;
   deploy(req: DeployRequest): Promise<DeployOutcome>;
   dependenciesOf(components: { type: string; name: string }[]): Promise<Dependency[]>;
   deployHistory(since: string): Promise<DeployHistoryRow[]>;
@@ -320,16 +329,49 @@ export class SalesforceOrg implements OrgClient {
     return set;
   }
 
-  async retrieve(members: TypeMap, outputDir: string, opts: { merge?: boolean; sourceDirs?: string[] } = {}): Promise<RetrievedFile[]> {
+  async retrieve(members: TypeMap, outputDir: string, opts: RetrieveOptions = {}): Promise<RetrievedFile[]> {
     let set = this.componentSet(members);
-    if (opts.merge && opts.sourceDirs?.length) {
+    if (opts.merge) {
       // Merge into the local files that already exist, as `sf project retrieve start` does.
-      const local = ComponentSet.fromSource({ fsPaths: opts.sourceDirs, include: set });
-      for (const c of set) local.add(c);
-      set = local;
+      if (opts.sourceDirs?.length) {
+        const local = ComponentSet.fromSource({ fsPaths: opts.sourceDirs, include: set });
+        for (const c of set) local.add(c);
+        set = local;
+      }
+      return this.fetch(set, outputDir, true, opts.onProblem);
     }
-    const op = await set.retrieve({ usernameOrConnection: this.conn, output: outputDir, merge: Boolean(opts.merge) });
+    // A copy for comparing or backing up lives in .sf-devops-kit. In a project with a
+    // .forceignore the library silently writes nothing under a dot folder, so fetch outside
+    // the project and copy the files in.
+    const work = mkdtempSync(path.join(tmpdir(), 'noctan-retrieve-'));
+    try {
+      const files = await this.fetch(set, work, false, opts.onProblem);
+      const packaged = /^metadataPackage_\d+$/;
+      for (const name of readdirSync(work))
+        cpSync(path.join(work, name), packaged.test(name) ? outputDir : path.join(outputDir, name), { recursive: true });
+      return files.map((f) => {
+        const parts = path.relative(work, f.filePath).split(path.sep);
+        if (packaged.test(parts[0])) parts.shift();
+        return { ...f, filePath: path.resolve(outputDir, ...parts) };
+      });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  }
+
+  /** One retrieve from the org. Throws with the org's reason when it doesn't succeed. */
+  private async fetch(set: ComponentSet, output: string, merge: boolean, onProblem?: (message: string) => void): Promise<RetrievedFile[]> {
+    const op = await set.retrieve({ usernameOrConnection: this.conn, output, merge });
     const result = await op.pollStatus();
+    const response = result.response as unknown as { status?: unknown; errorStatusCode?: unknown; errorMessage?: unknown; messages?: unknown };
+    const problems = many<{ problem?: unknown }>(response.messages)
+      .map((m) => text(m.problem))
+      .filter((m): m is string => Boolean(m));
+    if (String(response.status) !== 'Succeeded') {
+      const why = [text(response.errorStatusCode), text(response.errorMessage), ...problems.slice(0, 3)].filter(Boolean).join(': ');
+      throw new Error(`The org could not retrieve this (${String(response.status)}). ${why}`.trim());
+    }
+    problems.forEach((m) => onProblem?.(m));
     return result
       .getFileResponses()
       .filter((f) => f.filePath && f.state !== 'Failed')

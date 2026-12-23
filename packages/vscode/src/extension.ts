@@ -23,7 +23,7 @@ import { KnownOrg, OrgFactory, OrgLister, connectOrg, listOrgs } from './orgs.js
 import { locateFailure, problemsFor } from './problems.js';
 import { Runner } from './runner.js';
 import { BackupScheduler, describeSchedule } from './schedule.js';
-import { LastRun, Node, activityLine, activityNodes, statusNodes } from './views.js';
+import { LastRun, Node, activityLine, activityNodes, runDetails, statusNodes } from './views.js';
 import { OutsideChangeDetector } from './watch.js';
 
 type VSCode = typeof vscodeTypes;
@@ -404,6 +404,10 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
     now: deps.now,
   });
 
+  // --- details of one run, as a read-only page ---------------------------------------------
+  const pages = new Map<string, string>();
+  subs.push(vscode.workspace.registerTextDocumentContentProvider('noctan-run', { provideTextDocumentContent: (uri) => pages.get(uri.path) || '' }));
+
   // --- commands -----------------------------------------------------------------------------
   const handlers: Record<(typeof COMMANDS)[number], (...args: any[]) => Promise<unknown>> = {
     'noctan.init': async () => {
@@ -648,6 +652,17 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
       refresh();
       void vscode.window.showInformationMessage(`noctan: added ${keys.join(', ')} to the backup.`);
       return saved.metadata;
+    },
+
+    'noctan.showRun': async (index?: number) => {
+      const entry = typeof index === 'number' ? runner?.entries().entries[index] : undefined;
+      if (!runner || !entry) return undefined;
+      // The path names the page, and its tab.
+      const name = `${entry.action} ${entry.at.replace(/[:.]/g, '-')} ${index}.md`;
+      const text = runDetails(entry, runner.backupReport(entry));
+      pages.set(`/${name}`, text);
+      await vscode.commands.executeCommand('markdown.showPreview', vscode.Uri.from({ scheme: 'noctan-run', path: `/${name}` }));
+      return text;
     },
 
     'noctan.selectOrg': async () => {

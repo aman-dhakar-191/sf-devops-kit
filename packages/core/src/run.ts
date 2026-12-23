@@ -446,6 +446,7 @@ function summary(r: CheckResult): Partial<ActivityEntry> {
     deleted: keysOf(r.destroy),
     testLevel: r.tests.testLevel,
     tests: r.tests.tests.length ? r.tests.tests : undefined,
+    testReason: r.tests.testLevel ? r.tests.reason : undefined,
     overrides: r.overrides,
     blocking: r.blocking.map((b) => b.message),
     warnings: r.warnings.filter((w) => w.kind !== 'note').map((w) => w.message),
@@ -588,6 +589,10 @@ export async function deploy(ctx: Context, flags: DeployFlags = {}): Promise<Dep
       ...entry,
       status,
       jobId: outcome.jobId,
+      testsRun: outcome.testsRun,
+      componentsDeployed: outcome.componentsDeployed,
+      tag: tagName,
+      finishedAt: now(ctx).toISOString(),
       message: outcome.success ? undefined : [...outcome.errors, ...(outcome.testFailures || [])].slice(0, 20).join('\n') || undefined,
     });
     p.baseline.save();

@@ -6,7 +6,7 @@ The same checks as `sf noctan`, on the same core package: before each deploy it 
 org for changes someone else made, checks that the pieces your code uses are there, deploys
 only what changed since your last deploy to that org, and keeps a log of every deploy.
 
-> Status: v0.2.2, preview. Not on the Marketplace. The org calls (deploy, retrieve,
+> Status: v0.2.3, preview. Not on the Marketplace. The org calls (deploy, retrieve,
 > org dates, Setup Audit Trail, dependency lookup) come from the core and have only been tested
 > against a fake org so far.
 
@@ -15,7 +15,7 @@ only what changed since your last deploy to that org, and keeps a log of every d
 | Part | What it does |
 |---|---|
 | **noctan sidebar: Status** | The org you're working with, your last deploy to it (where the next delta starts), the last check with each problem, and components changed outside noctan. |
-| **noctan sidebar: Activity** | The activity log, newest first: every command, plus changes seen in the org that were made outside the tool. |
+| **noctan sidebar: Activity** | The activity log, newest first: every command, plus changes seen in the org that were made outside the tool. Click one for its details: time, user, commit, components, tests, warnings, errors and job ID, and for a backup its report. |
 | **Live deploy status** | While a deploy or validation runs, the Status view and the notification show components and tests so far, what the org is doing, and each error as it is reported. |
 | **Problems** | An overwrite goes on the component's file; a missing piece goes on the line that uses it. After a failed deploy, compile errors and failed tests go on their lines; a coverage shortfall shows on the class it names, or in Status when it is for the whole org. |
 | **Folder watch** | When source files change on disk outside the editor and outside noctan (for example `SFDX: Retrieve Source from Org`), it offers to record those components as in step with the org, so the overwrite guard's baseline stays current. |
@@ -55,7 +55,9 @@ unsaved in the editor are left alone, and the Status view lists them; click one 
 with the org's copy. If one file of a component is left, the whole component is left. Nothing is
 ever deleted. The first time, a file that already differs is left, because noctan can't tell
 whose change it is. Profiles, translations and single custom labels are only copied, never
-written to your source, because the org returns them incomplete.
+written to your source, because the org returns them incomplete. `CustomObject:*` takes your own
+objects, ones your project has, and standard objects with your custom fields, validation rules or
+record types; name any other, such as `CustomObject:Account`, to include it.
 
 | Trigger | Setting |
 |---|---|
@@ -97,7 +99,7 @@ Needs VS Code 1.101 or later. The extension isn't on the Marketplace: get
 **Install from VSIX...** and pick the file. From a terminal:
 
 ```
-code --install-extension noctan-vscode-0.2.2.vsix
+code --install-extension noctan-vscode-0.2.3.vsix
 ```
 
 Everything the extension needs is inside the file. It doesn't need the sf plugin, but it

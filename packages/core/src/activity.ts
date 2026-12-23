@@ -22,6 +22,14 @@ export type ActivityEntry = {
   checkOnly?: boolean;
   tests?: string[];
   jobId?: string;
+  /** Why those tests were picked. */
+  testReason?: string;
+  testsRun?: number;
+  componentsDeployed?: number;
+  tag?: string;
+  finishedAt?: string;
+  /** A backup's report, from the project root. */
+  report?: string;
   overrides?: string[];
   blocking?: string[];
   warnings?: string[];

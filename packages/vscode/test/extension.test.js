@@ -256,3 +256,36 @@ test('package.json has the backup settings the extension reads', () => {
   const props = pkg.contributes.configuration.properties;
   for (const key of ['everyMinutes', 'dailyAt', 'onOpen', 'beforeDeploy', 'updateLocal']) assert.ok(props[`noctan.backup.${key}`], key);
 });
+
+test('clicking an Activity item opens that run', async () => {
+  const { root, org } = project();
+  const s = await start(root, org, {}, { confirmDeploy: false });
+  writeFileSync(path.join(root, '.sf-devops-kit.yml'), 'default-org: uat\n');
+  commit(root, 'config');
+  await s.run('noctan.deploy');
+  org.put('ApexClass:Foo', classFiles('Foo', 'public class Foo { /* org */ }'));
+  await s.run('noctan.log');
+
+  const nodes = s.api.activity();
+  const deployed = nodes.find((n) => n.label.startsWith('Deployed to'));
+  assert.equal(deployed.command.command, 'noctan.showRun');
+  const text = await s.run(deployed.command.command, ...deployed.command.arguments);
+  assert.match(text, /# Deployed to uat/);
+  assert.match(text, /\*\*Job ID:\*\* 0Af/);
+  assert.match(text, /## Deployed \(2\)/);
+  assert.match(text, /ApexClass:Foo/);
+  const shown = s.executed.find((e) => e.id === 'markdown.showPreview');
+  assert.equal(s.vscode.contentProviders['noctan-run'].provideTextDocumentContent(shown.args[0]), text);
+});
+
+test('a backup run shows its report', async () => {
+  const { root, org } = project();
+  org.put('ApexClass:Foo', classFiles('Foo', readFileSync(fooPath(root), 'utf8')));
+  const s = await start(root, org);
+  s.api.runner.saveBackupSelection(['ApexClass:*']);
+  await s.run('noctan.backup');
+  const node = s.api.activity().find((n) => n.label.startsWith('Backed up'));
+  const text = await s.run(node.command.command, ...node.command.arguments);
+  assert.match(text, /## Backup report/);
+  assert.match(text, /Files already the same:\*\* 2/);
+});

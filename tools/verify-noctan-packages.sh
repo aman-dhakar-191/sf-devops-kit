@@ -30,6 +30,8 @@ done
 " "$tmp/vsix/extension/lib/extension.js")
 # Loading is not enough: some libraries read their own files only once they are used.
 node "$root/tools/check-vsix.mjs" "$tmp/vsix/extension"
+# A backup with the core and libraries the .vsix carries.
+node "$root/tools/backup-smoke.mjs" "$tmp/vsix/extension/node_modules/@sf-devops-kit/core"
 echo "$(unzip -l "$vsix" | tail -n 1 | awk '{print $2}') files, $(du -h "$vsix" | cut -f1)"
 
 echo "== plugin tarball contents"
@@ -73,6 +75,11 @@ if command -v sf >/dev/null 2>&1; then
   sf noctan backup --help >/dev/null
   sf noctan update --help >/dev/null
   echo "sf noctan works from the URL install"
+  # And a backup with the core and libraries sf installed for the plugin.
+  data="${SF_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/sf}"
+  installed="$(find "$data/node_modules" -type d -path '*sf-devops-kit-plugin/node_modules/@sf-devops-kit/core' | head -n 1)"
+  [[ -n "$installed" ]] || { echo "Cannot find the installed core under $data" >&2; exit 1; }
+  node "$root/tools/backup-smoke.mjs" "$installed"
   sf plugins uninstall sf-devops-kit-plugin
 
   # On top of an older release, which is how people upgrade.
