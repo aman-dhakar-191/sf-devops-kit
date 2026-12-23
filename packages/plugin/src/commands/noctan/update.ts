@@ -38,19 +38,28 @@ export default class Update extends SfCommand<UpdateJson> {
       this.log('sf asks you to confirm because the plugin is not signed: answer y.');
       await updater.installPlugin(this.config, release.plugin);
       result.updated = true;
-      if (release.vsix && (await updater.hasExtension())) {
-        try {
-          await updater.installExtension(release.vsix);
-          result.extensionUpdated = true;
-          this.log('Updated the VS Code extension. Reload VS Code to use it.');
-        } catch (e) {
-          this.warn(`The VS Code extension was not updated (${(e as Error).message}). Install it from ${release.vsix}`);
-        }
-      } else if (release.vsix) this.log(`VS Code extension: ${release.vsix}`);
+      if (release.vsix) result.extensionUpdated = await this.updateExtension(release.vsix);
       this.log(`Updated to ${release.version}.`);
       return result;
     } catch (e) {
       throw toolError(e);
     }
+  }
+
+  /** Updates the extension where VS Code has it, and otherwise says why not. */
+  private async updateExtension(vsix: string): Promise<boolean> {
+    let why = `the "code" command does not list it; it may be in another VS Code profile or editor`;
+    try {
+      if (await updater.hasExtension()) {
+        await updater.installExtension(vsix);
+        this.log('Updated the VS Code extension. Reload VS Code to use it.');
+        return true;
+      }
+    } catch (e) {
+      why = (e as Error).message.trim().replace(/\s+/g, ' ');
+    }
+    this.log(`VS Code extension not updated: ${why}.`);
+    this.log(`If you use it, install it from ${vsix}`);
+    return false;
   }
 }
