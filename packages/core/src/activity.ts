@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { activityFile, ensureState } from './state.js';
 import { sha256 } from './util.js';
 
-export type Action = 'init' | 'check' | 'deploy' | 'retrieve' | 'baseline' | 'log' | 'seen-in-org';
+export type Action = 'init' | 'check' | 'deploy' | 'retrieve' | 'backup' | 'baseline' | 'log' | 'seen-in-org';
 
 export type ActivityEntry = {
   action: Action;

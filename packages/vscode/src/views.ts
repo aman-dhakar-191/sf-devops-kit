@@ -1,6 +1,6 @@
 // What the sidebar shows, as plain data. The extension turns these nodes into tree items.
 import { componentsText, failureText, testsText } from '@sf-devops-kit/core';
-import type { ActivityEntry, CheckResult, DeployFailure, DeployProgress, DeployResult, Finding } from '@sf-devops-kit/core';
+import type { ActivityEntry, BackupResult, CheckResult, DeployFailure, DeployProgress, DeployResult, Finding } from '@sf-devops-kit/core';
 
 export type Node = {
   id: string;
@@ -37,6 +37,15 @@ export type StatusInput = {
   /** Opens a component's file, when it has one. */
   openFor?: (key: string) => Node['command'] | undefined;
   now?: Date;
+  backup?: {
+    last?: BackupResult;
+    /** How many Type:Name or Type:* entries are chosen. */
+    chosen: number;
+    /** "every 60 min", or empty when nothing is scheduled. */
+    schedule: string;
+    /** Opens your file beside the org's copy. */
+    openKept: (file: string, orgCopy: string) => Node['command'];
+  };
 };
 
 const short = (sha?: string) => (sha ? sha.slice(0, 7) : '');
@@ -111,6 +120,43 @@ function liveNodes(p: DeployProgress, open?: StatusInput['openFailure']): Node[]
     if (p.detail) out.push({ id: 'live:detail', label: p.detail, icon: 'arrow-right' });
   }
   return [...out, ...p.failures.map((f, i) => failureNode(f, `live:failure:${i}`, open))];
+}
+
+function backupNode(b: NonNullable<StatusInput['backup']>, now: Date): Node {
+  const schedule = b.schedule ? `Runs ${b.schedule} while VS Code is open.` : 'No schedule set (settings: noctan.backup).';
+  if (!b.chosen)
+    return {
+      id: 'backup',
+      label: 'Backup',
+      description: 'choose what to back up',
+      tooltip: schedule,
+      icon: 'archive',
+      command: { command: 'noctan.chooseBackup', title: 'Choose What to Back Up' },
+    };
+  const last = b.last;
+  if (!last)
+    return { id: 'backup', label: 'Backup', description: 'none yet: click to back up', tooltip: schedule, icon: 'archive', command: { command: 'noctan.backup', title: 'Back Up Now' } };
+  const parts = [ago(last.at, now), plural(last.components.length, 'component')];
+  if (last.updated.length) parts.push(`${last.updated.length} updated`);
+  if (last.added.length) parts.push(`${last.added.length} added`);
+  if (last.kept.length) parts.push(`${last.kept.length} kept as yours`);
+  return {
+    id: 'backup',
+    label: 'Backup',
+    description: parts.join(', '),
+    tooltip: `${when(last.at)} from ${last.alias || 'the org'}\nCopy in ${last.dir}\n${schedule}`,
+    icon: 'archive',
+    color: last.kept.length ? 'list.warningForeground' : undefined,
+    children: last.kept.map((k, i) => ({
+      id: `backup-kept:${i}:${k.file}`,
+      label: k.file.split('/').pop() as string,
+      description: k.reason,
+      tooltip: `${k.file}\n${k.reason}\nOrg's copy: ${k.orgCopy}`,
+      icon: 'diff',
+      color: 'list.warningForeground',
+      command: b.openKept(k.file, k.orgCopy),
+    })),
+  };
 }
 
 export function statusNodes(s: StatusInput): Node[] {
@@ -202,6 +248,8 @@ export function statusNodes(s: StatusInput): Node[] {
     }
   }
 
+  if (s.backup) nodes.push(backupNode(s.backup, now));
+
   if (s.outside?.length) {
     nodes.push({
       id: 'outside',
@@ -232,6 +280,7 @@ const ICONS: Record<string, string> = {
   check: 'shield',
   deploy: 'cloud-upload',
   retrieve: 'cloud-download',
+  backup: 'archive',
   baseline: 'pin',
   log: 'history',
   'seen-in-org': 'eye',
@@ -265,6 +314,8 @@ function activityLabel(e: ActivityEntry): string {
       return `Check on ${org}: ${(e.status || '').toLowerCase()}`;
     case 'retrieve':
       return `Retrieved from ${org}`;
+    case 'backup':
+      return e.status === 'Succeeded' ? `Backed up ${org}` : `Backup of ${org} failed`;
     case 'baseline':
       return `Baseline of ${org}`;
     case 'init':

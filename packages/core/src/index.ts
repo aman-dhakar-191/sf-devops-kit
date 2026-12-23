@@ -1,4 +1,5 @@
 export * from './activity.js';
+export * from './backup.js';
 export * from './baseline.js';
 export * from './config.js';
 export * from './delta.js';
@@ -14,5 +15,7 @@ export * from './report.js';
 export * from './run.js';
 export * from './sourceIndex.js';
 export * from './state.js';
+export * from './synced.js';
 export * from './tests.js';
+export * from './update.js';
 export * from './util.js';

@@ -12,6 +12,8 @@ export type OrgComponent = {
   lastModifiedById?: string;
   lastModifiedByName?: string;
   createdDate?: string;
+  /** "installed" for a managed package's component. */
+  manageableState?: string;
 };
 
 export type AuditEntry = {
@@ -280,6 +282,7 @@ export class SalesforceOrg implements OrgClient {
           lastModifiedById: p.lastModifiedById,
           lastModifiedByName: p.lastModifiedByName,
           createdDate: p.createdDate,
+          manageableState: p.manageableState || undefined,
         });
       }
     }

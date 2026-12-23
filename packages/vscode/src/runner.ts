@@ -5,6 +5,9 @@ import path from 'node:path';
 import {
   ActivityEntry,
   ActivityLog,
+  BackupFlags,
+  BackupResult,
+  BackupSelection,
   BaselineResult,
   CONFIG_FILE,
   CheckFlags,
@@ -19,13 +22,17 @@ import {
   OrgClient,
   RetrieveResult,
   SourceIndex,
+  backup,
   check,
   deploy,
   dirtyPaths,
   init,
+  lastBackup,
+  loadBackupSelection,
   loadConfig,
   readProject,
   retrieve,
+  saveBackupSelection,
   showLog,
   takeBaseline,
 } from '@sf-devops-kit/core';
@@ -101,6 +108,35 @@ export class Runner {
 
   async baseline(keys: string[] = []): Promise<BaselineResult> {
     return takeBaseline(await this.context(), keys);
+  }
+
+  async backup(flags: BackupFlags = {}): Promise<BackupResult> {
+    return backup(await this.context(), flags);
+  }
+
+  /** What is chosen for backup. A file that can't be read counts as nothing chosen. */
+  backupSelection(): BackupSelection {
+    try {
+      return loadBackupSelection(this.root);
+    } catch {
+      return { metadata: [], keep: 30 };
+    }
+  }
+
+  saveBackupSelection(metadata: string[]): BackupSelection {
+    return saveBackupSelection(this.root, metadata);
+  }
+
+  lastBackup(accept?: (r: BackupResult) => boolean): BackupResult | undefined {
+    return lastBackup(this.root, accept);
+  }
+
+  /** The project's own components, as Type:Name, for choosing what to back up. */
+  localComponents(): string[] {
+    return SourceIndex.build(this.root, this.packageDirectories())
+      .topLevel()
+      .map((c) => c.key)
+      .sort();
   }
 
   /** With withOrg, reads the org for changes made outside the tool first. */

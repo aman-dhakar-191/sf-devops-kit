@@ -7,7 +7,7 @@ shared repository or pipeline. Before each deploy it checks the org for changes 
 made, checks that the pieces your code uses are there, deploys only what changed since your
 last deploy to that org, and keeps a log of every deploy.
 
-> Status: v0.1.1 preview. Not on npm: install it from the file on a GitHub release (below).
+> Status: v0.2.0 preview. Not on npm: install it from the file on a GitHub release (below).
 
 ## What it checks
 
@@ -28,6 +28,8 @@ sf noctan deploy    -o uat [--validate] [--dry-run] [--allow-overwrite Type:Name
 sf noctan retrieve  -o uat -m ApexTrigger:AccountTrigger
 sf noctan baseline  -o uat [-m Type:Name]
 sf noctan log       [--org uat] [--since 7d] [--org-history]
+sf noctan backup    -o uat [-m ApexClass:* ...] [--save] [--snapshot-only] [--keep 30]
+sf noctan update    [--check]
 ```
 
 `-o` falls back to `default-org` in `.sf-devops-kit.yml`, then to your `sf` target org.
@@ -54,6 +56,18 @@ Delta 4c03dc3..2be34ec: 3 to deploy, 0 to delete
 
 Retrieve the org's copy, merge it in git, commit, and deploy again.
 
+### Backups
+
+`sf noctan backup` keeps a dated copy of the org's version of what you chose (`Type:Name` or
+`Type:*`, saved with `--save`) and updates your source where that can't lose your work: a file
+is replaced only when it still has the text it had the last time it matched the org. Files you
+changed or deleted are listed and left alone.
+
+### Updating
+
+`sf noctan update` installs the newest `noctan-v*` release, and updates the VS Code extension
+too when VS Code already has it and the `code` command works.
+
 ## Config: `.sf-devops-kit.yml`
 
 ```yaml
@@ -75,6 +89,9 @@ Other keys: `test-fallback`, `tests`, `audit-trail`, `uncommitted` (block or inc
 | `.sf-devops-kit.yml` | yes | Settings. |
 | `.sf-devops-kit/activity.jsonl` | yes | The team's log. |
 | `.sf-devops-kit/baseline/<orgId>.json` | no | What you last saw in each org. |
+| `.sf-devops-kit/backup.json` | yes | What to back up. |
+| `.sf-devops-kit/backups/<org>/` | no | Dated copies from `sf noctan backup`. |
+| `.sf-devops-kit/synced/<orgId>.json` | no | The text each file had when it last matched the org. |
 | git tags `noctan/deploy/<org>/<n>` | optional | One per successful deploy. |
 
 `sf noctan init` adds the private folders to `.gitignore`.
@@ -86,12 +103,12 @@ Needs Node 22+, git, and the Salesforce CLI.
 From the newest `noctan-v*` release on the [Releases page](https://github.com/aman-dhakar-191/sf-devops-kit/releases), for example:
 
 ```
-sf plugins install https://github.com/aman-dhakar-191/sf-devops-kit/releases/download/noctan-v0.1.1/noctan-sf-plugin-0.1.1.tgz
+sf plugins install https://github.com/aman-dhakar-191/sf-devops-kit/releases/download/noctan-v0.2.0/noctan-sf-plugin-0.2.0.tgz
 sf noctan --help
 ```
 
 Or download the file and install it from disk, with its full path:
-`sf plugins install file:///path/to/noctan-sf-plugin-0.1.1.tgz`.
+`sf plugins install file:///path/to/noctan-sf-plugin-0.2.0.tgz`.
 
 sf asks you to confirm because the plugin isn't signed; answer `y`. The core this plugin
 uses is bundled inside the file, so nothing extra is fetched for it. To remove it:

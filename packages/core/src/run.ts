@@ -1,17 +1,18 @@
 // The six operations behind `sf noctan`, front-end neutral. Each one writes to the activity log.
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { ActivityEntry, ActivityLog } from './activity.js';
 import { Baseline } from './baseline.js';
 import { CheckMode, Config, loadConfig, writeStarterConfig } from './config.js';
 import { Delta, computeDelta } from './delta.js';
-import { dirtyPaths, gitUser, headCommit, isRepo, mergeBase, resolveCommit, snapshotWorkingTree, tag, tagsMatching } from './git.js';
+import { dirtyPaths, gitUser, headCommit, isRepo, mergeBase, resolveCommit, showFile, snapshotWorkingTree, tag, tagsMatching } from './git.js';
 import { GuardResult, runGuard } from './guard.js';
 import { writeManifest } from './manifest.js';
 import { MissingResult, findMissing } from './missing.js';
 import { AuditEntry, DeployHistoryRow, DeployOutcome, DeployProgress, OrgClient, OrgComponent, progressLine } from './org.js';
 import { ProjectInfo, readProject } from './project.js';
 import { SourceIndex } from './sourceIndex.js';
+import { SyncedFiles, isBinary } from './synced.js';
 import { cleanTmp, ensureState, tmpDir, updateGitignore } from './state.js';
 import { TestSelection, selectTests } from './tests.js';
 import { TypeMap, componentKey, countMembers, keysOf, mapFromKeys, mergeMaps, splitKey } from './util.js';
@@ -66,7 +67,7 @@ export type CheckResult = {
 
 export type DeployResult = CheckResult & { deployed: boolean; dryRun: boolean; checkOnly: boolean; outcome?: DeployOutcome; tag?: string };
 
-type Prepared = {
+export type Prepared = {
   project: ProjectInfo;
   config: Config;
   log: ActivityLog;
@@ -75,9 +76,9 @@ type Prepared = {
   user: string;
 };
 
-const now = (ctx: Context) => (ctx.now ? ctx.now() : new Date());
+export const now = (ctx: Context) => (ctx.now ? ctx.now() : new Date());
 
-function prepare(ctx: Context): Prepared {
+export function prepare(ctx: Context): Prepared {
   const project = readProject(ctx.root);
   if (!isRepo(ctx.root)) throw new Error('This project is not in a git repository. sf noctan needs local git: run git init and commit your work.');
   const config = ctx.config || loadConfig(ctx.root);
@@ -92,7 +93,7 @@ function prepare(ctx: Context): Prepared {
   };
 }
 
-function base(ctx: Context, p: Prepared, action: ActivityEntry['action']): ActivityEntry {
+export function base(ctx: Context, p: Prepared, action: ActivityEntry['action']): ActivityEntry {
   return { action, at: now(ctx).toISOString(), orgId: ctx.org.orgId, alias: ctx.org.alias || ctx.orgLabel, user: p.user };
 }
 
@@ -122,7 +123,7 @@ function recordedInBaseline(root: string, baseline: Baseline): { keys: Set<strin
  * Lists the org's components for the given types, logs changes made outside the tool since the
  * last read as "seen-in-org" entries, and moves the baseline's read marker forward.
  */
-async function readOrg(
+export async function readOrg(
   ctx: Context,
   p: Prepared,
   types: string[],
@@ -497,6 +498,18 @@ async function refreshBaseline(ctx: Context, p: Prepared, keys: string[], commit
   return n;
 }
 
+/** Remembers that the org now has these components' files as they were in the deployed commit. */
+function rememberDeployed(ctx: Context, p: Prepared, keys: string[], commit: string, head: string | undefined): void {
+  const synced = SyncedFiles.load(ctx.root, ctx.org.orgId);
+  for (const key of keys)
+    for (const file of p.index.get(key)?.files || []) {
+      const rel = p.index.relative(file);
+      const sent = showFile(ctx.root, commit, `./${rel}`);
+      if (sent !== undefined && !isBinary(Buffer.from(sent))) synced.set(rel, sent, head);
+    }
+  synced.save();
+}
+
 export async function deploy(ctx: Context, flags: DeployFlags = {}): Promise<DeployResult> {
   const p = prepare(ctx);
   const checkOnly = Boolean(flags.checkOnly);
@@ -557,6 +570,7 @@ export async function deploy(ctx: Context, flags: DeployFlags = {}): Promise<Dep
       ctx.progress?.('Recording what the org has now');
       await refreshBaseline(ctx, p, keysOf(r.deploy), r.to);
       for (const k of keysOf(r.destroy)) p.baseline.remove(k);
+      rememberDeployed(ctx, p, keysOf(r.deploy), r.to, r.dirty ? resolveCommit(ctx.root, `${r.to}^`) : r.to);
       p.baseline.data.lastReadAt = now(ctx).toISOString();
       if (p.config.tag) {
         const label = (ctx.org.alias || ctx.orgLabel || ctx.org.orgId).replace(/[^A-Za-z0-9._-]/g, '_');
@@ -595,7 +609,11 @@ export async function retrieve(ctx: Context, metadata: string[]): Promise<Retrie
     const files = await ctx.org.retrieve(members, out, { merge: true, sourceDirs: p.project.packageDirectories.map((d) => path.resolve(ctx.root, d)) });
     p.index = SourceIndex.build(ctx.root, p.project.packageDirectories);
     const keys = [...new Set(files.map((f) => componentKey(f.type, f.fullName)))];
-    const baselined = await refreshBaseline(ctx, p, keys, headCommit(ctx.root));
+    const head = headCommit(ctx.root);
+    const baselined = await refreshBaseline(ctx, p, keys, head);
+    const synced = SyncedFiles.load(ctx.root, ctx.org.orgId);
+    for (const f of files) if (existsSync(f.filePath)) synced.set(p.index.relative(f.filePath), readFileSync(f.filePath), head, true);
+    synced.save();
     p.log.append({ ...base(ctx, p, 'retrieve'), status: 'Succeeded', components: keys.sort() });
     p.baseline.save();
     return { retrieved: keys.sort(), baselined, files: files.map((f) => p.index.relative(f.filePath)) };

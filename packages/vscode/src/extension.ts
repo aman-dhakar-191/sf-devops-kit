@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type * as vscodeTypes from 'vscode';
 import {
+  BackupResult,
   CONFIG_FILE,
   CheckResult,
   DeployFailure,
@@ -12,6 +13,7 @@ import {
   Finding,
   STATE_DIR,
   findProjectRoot,
+  formatBackup,
   formatCheck,
   headCommit,
   progressLine,
@@ -20,12 +22,13 @@ import { COMMANDS } from './commands.js';
 import { KnownOrg, OrgFactory, OrgLister, connectOrg, listOrgs } from './orgs.js';
 import { locateFailure, problemsFor } from './problems.js';
 import { Runner } from './runner.js';
+import { BackupScheduler, describeSchedule } from './schedule.js';
 import { LastRun, Node, activityLine, activityNodes, statusNodes } from './views.js';
 import { OutsideChangeDetector } from './watch.js';
 
 type VSCode = typeof vscodeTypes;
 
-export type Deps = { connect?: OrgFactory; listOrgs?: OrgLister };
+export type Deps = { connect?: OrgFactory; listOrgs?: OrgLister; now?: () => Date };
 
 /** What activate returns: used by tests, and handy for other extensions. */
 export type NoctanApi = {
@@ -35,9 +38,31 @@ export type NoctanApi = {
   status: () => Node[];
   activity: () => Node[];
   refresh: () => void;
+  /** Runs the scheduled backup if one is due, as the once-a-minute timer does. */
+  tick: () => Promise<void>;
+  /** The backup taken on opening VS Code, when that is turned on. */
+  opened: Promise<unknown>;
 };
 
 const PICKED_ORG = 'noctan.pickedOrg';
+
+/** Offered in the backup choices even when the project has none of them yet. */
+const COMMON_TYPES = [
+  'ApexClass',
+  'ApexTrigger',
+  'ApexPage',
+  'ApexComponent',
+  'LightningComponentBundle',
+  'AuraDefinitionBundle',
+  'Flow',
+  'CustomObject',
+  'CustomMetadata',
+  'Layout',
+  'FlexiPage',
+  'PermissionSet',
+  'Profile',
+  'StaticResource',
+];
 
 let disposeAll: (() => void) | undefined;
 
@@ -143,11 +168,23 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
     return { command: 'vscode.open', title: 'Open', arguments: [vscode.Uri.file(where.file), { selection }] };
   };
 
+  const schedule = () => ({ everyMinutes: settings().get<number>('backup.everyMinutes') || 0, dailyAt: settings().get<string>('backup.dailyAt') || '' });
+
+  // With no local file (you deleted it, or it is new and only copied), show the org's copy alone.
+  const openKept = (file: string, orgCopy: string): NonNullable<Node['command']> => {
+    const mine = path.join(runner!.root, file);
+    const theirs = vscode.Uri.file(path.join(runner!.root, orgCopy));
+    return existsSync(mine)
+      ? { command: 'vscode.diff', title: 'Compare with the Org', arguments: [vscode.Uri.file(mine), theirs, `${path.basename(file)}: yours ↔ org`] }
+      : { command: 'vscode.open', title: "Open the Org's Copy", arguments: [theirs] };
+  };
+
   const buildStatus = (): Node[] => {
     if (!runner || !runner.isConfigured()) return [];
     const { entries, chain } = runner.entries();
     const t = runner.target();
-    return statusNodes({ configured: true, configError: runner.config().error, org: t.org, orgSource: t.source, entries, chain, lastRun, running, live, outside, openFor, openFailure });
+    const backup = { last: runner.lastBackup(), chosen: runner.backupSelection().metadata.length, schedule: describeSchedule(schedule()), openKept };
+    return statusNodes({ configured: true, configError: runner.config().error, org: t.org, orgSource: t.source, entries, chain, lastRun, running, live, outside, openFor, openFailure, backup });
   };
   const buildActivity = (): Node[] => (runner ? activityNodes(runner.entries().entries) : []);
 
@@ -295,6 +332,78 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
     else if (pick === "Don't Ask Again") await settings().update('watch.outsideChanges', 'off', vscode.ConfigurationTarget.Global);
   }
 
+  // --- backup -------------------------------------------------------------------------------
+  const runBackup = (updateLocal: boolean): Promise<BackupResult> => {
+    const protect = (vscode.workspace.textDocuments || []).filter((d) => d.isDirty).map((d) => d.uri.fsPath);
+    const work = () => runner!.backup({ updateLocal, protect });
+    return detector ? detector.quietDuring(work) : work();
+  };
+  const updatesLocal = () => settings().get<boolean>('backup.updateLocal') !== false;
+
+  const showKept = async (r: BackupResult): Promise<void> => {
+    const pick = await vscode.window.showQuickPick(
+      r.kept.map((k) => ({ label: path.basename(k.file), description: k.reason, detail: k.file, kept: k })),
+      { title: 'noctan: compare your file with the org copy' },
+    );
+    if (!pick) return;
+    const c = openKept(pick.kept.file, pick.kept.orgCopy);
+    await vscode.commands.executeCommand(c.command, ...(c.arguments || []));
+  };
+
+  /** Says what a backup did. Not awaited by the scheduler: a toast can stay open for hours. */
+  const tell = async (r: BackupResult): Promise<void> => {
+    const changed = r.updated.length + r.added.length;
+    const text = `noctan: backed up ${r.components.length} component(s). ${r.updated.length} updated, ${r.added.length} added${r.kept.length ? `, ${r.kept.length} left as yours` : ''}${r.missing.length ? `, ${r.missing.length} not in the org` : ''}.`;
+    if (r.kept.length) {
+      if ((await vscode.window.showWarningMessage(text, 'Compare')) === 'Compare') await showKept(r);
+    } else if (changed || r.missing.length) await vscode.window.showInformationMessage(text);
+    else await vscode.window.showInformationMessage(`noctan: backed up ${r.components.length} component(s). Your files already match.`);
+  };
+
+  // What the last automatic run left alone, so the same files aren't reported every hour.
+  let toldKept = '';
+  let toldError = '';
+
+  /** A backup nobody clicked for: progress in the status bar, and a message only when there's news. */
+  async function quietBackup(why: string): Promise<'done' | 'busy' | 'failed'> {
+    if (!runner || !runner.backupSelection().metadata.length) return 'done';
+    if (busy) return 'busy';
+    busy = true;
+    running = `Backup (${why})`;
+    statusTree.refresh();
+    output.appendLine(`\n${new Date().toISOString()}  ${running}`);
+    try {
+      const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'noctan: backing up' }, () => runBackup(updatesLocal()));
+      output.appendLine(formatBackup(r));
+      toldError = '';
+      const kept = r.kept.map((k) => k.file).join('\n');
+      if (r.updated.length || r.added.length || (kept && kept !== toldKept)) void tell(r);
+      toldKept = kept;
+      return 'done';
+    } catch (e) {
+      const msg = (e as Error).message || String(e);
+      output.appendLine(`Error: ${msg}`);
+      if (msg !== toldError) void vscode.window.showWarningMessage(`noctan: the ${why} backup failed. ${msg}`);
+      toldError = msg;
+      return 'failed';
+    } finally {
+      busy = false;
+      running = undefined;
+      refresh();
+    }
+  }
+
+  const scheduler = new BackupScheduler({
+    schedule,
+    // A copy-only run, as before a deploy, doesn't count when the schedule also updates files.
+    lastAt: () => {
+      const last = runner?.lastBackup((r) => r.updateLocal || !updatesLocal());
+      return last ? new Date(last.at).getTime() : undefined;
+    },
+    run: () => quietBackup('scheduled'),
+    now: deps.now,
+  });
+
   // --- commands -----------------------------------------------------------------------------
   const handlers: Record<(typeof COMMANDS)[number], (...args: any[]) => Promise<unknown>> = {
     'noctan.init': async () => {
@@ -345,8 +454,14 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
       return r;
     },
 
-    'noctan.deploy': async (opts?: { allowOverwrite?: string[] }) => {
+    'noctan.deploy': async (opts?: { allowOverwrite?: string[]; backedUp?: boolean }) => {
       if (!(await requireSetup())) return undefined;
+      if (!opts?.backedUp && settings().get<boolean>('backup.beforeDeploy') && runner!.backupSelection().metadata.length) {
+        // A copy of what the org has, before it changes. Your files stay as they are.
+        const copy = await step('Back up before deploy', () => runBackup(false));
+        if (!copy) return undefined;
+        output.appendLine(formatBackup(copy));
+      }
       const allowOverwrite = opts?.allowOverwrite || [];
       const org = runner!.target().org || 'your default org';
       let includeUncommitted = false;
@@ -370,7 +485,7 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
               { modal: true },
               'Deploy Over Them',
             );
-            if (sure === 'Deploy Over Them') return vscode.commands.executeCommand('noctan.deploy', { allowOverwrite: [...allowOverwrite, ...overwrite] });
+            if (sure === 'Deploy Over Them') return vscode.commands.executeCommand('noctan.deploy', { allowOverwrite: [...allowOverwrite, ...overwrite], backedUp: true });
           }
           return r;
         }
@@ -481,6 +596,60 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
       return shown;
     },
 
+    'noctan.backup': async () => {
+      if (!runner) return step('Back up', async () => undefined);
+      if (!runner.backupSelection().metadata.length) {
+        await vscode.commands.executeCommand('noctan.chooseBackup');
+        if (!runner.backupSelection().metadata.length) return undefined;
+      }
+      const r = await step('Back up', () => runBackup(updatesLocal()));
+      if (!r) return undefined;
+      output.appendLine(formatBackup(r));
+      void tell(r);
+      return r;
+    },
+
+    'noctan.chooseBackup': async () => {
+      if (!runner) return step('Back up', async () => undefined);
+      const current = runner.backupSelection().metadata;
+      const local = runner.localComponents();
+      const types = [...new Set([...COMMON_TYPES, ...local.map((k) => k.split(':')[0])])].sort();
+      const items = [
+        ...types.map((t) => ({ label: `${t}:*`, description: 'every one in the org', picked: current.includes(`${t}:*`) })),
+        ...local.map((k) => ({ label: k, description: 'in your project', picked: current.includes(k) })),
+      ];
+      const picks = await vscode.window.showQuickPick(items, { canPickMany: true, matchOnDescription: true, title: 'noctan: what to back up', placeHolder: 'Type:* takes every one of a type' });
+      if (!picks) return undefined;
+      const others = current.filter((c) => !items.some((i) => i.label === c));
+      const typed = await vscode.window.showInputBox({
+        title: 'noctan: anything else to back up',
+        prompt: 'Type:Name or Type:*, comma separated, for things not in your project yet. Leave empty for none.',
+        value: others.join(', '),
+      });
+      if (typed === undefined) return undefined;
+      const chosen = [...picks.map((p) => p.label), ...typed.split(',').map((s) => s.trim()).filter(Boolean)];
+      let saved;
+      try {
+        saved = runner.saveBackupSelection(chosen);
+      } catch (e) {
+        void vscode.window.showErrorMessage(`noctan: ${(e as Error).message}`);
+        return undefined;
+      }
+      refresh();
+      output.appendLine(`\nBackup choice: ${saved.metadata.join(', ') || 'nothing'}`);
+      return saved.metadata;
+    },
+
+    'noctan.backupAdd': async (uri?: vscodeTypes.Uri, uris?: vscodeTypes.Uri[]) => {
+      if (!runner) return step('Back up', async () => undefined);
+      const keys = await pickComponents(uri, uris, 'Component to add to the backup, as Type:Name');
+      if (!keys.length) return undefined;
+      const saved = runner.saveBackupSelection([...runner.backupSelection().metadata, ...keys]);
+      refresh();
+      void vscode.window.showInformationMessage(`noctan: added ${keys.join(', ')} to the backup.`);
+      return saved.metadata;
+    },
+
     'noctan.selectOrg': async () => {
       if (!runner) return undefined;
       const known = await lister();
@@ -514,6 +683,14 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
 
   for (const id of COMMANDS) subs.push(vscode.commands.registerCommand(id, handlers[id]));
   refresh();
+
+  let opened: Promise<unknown> = Promise.resolve();
+  if (runner) {
+    const timer = setInterval(() => void scheduler.tick(), 60000);
+    timer.unref?.();
+    subs.push({ dispose: () => clearInterval(timer) });
+    if (settings().get<boolean>('backup.onOpen')) opened = quietBackup('on open');
+  }
   disposeAll = () => {
     for (const s of subs.splice(0)) s.dispose();
   };
@@ -525,6 +702,8 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
     status: buildStatus,
     activity: buildActivity,
     refresh,
+    tick: () => scheduler.tick(),
+    opened,
   };
 }
 

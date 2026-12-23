@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 
 /** Metadata members by type: { ApexClass: ['Foo', 'Bar'] }. */
 export type TypeMap = Record<string, string[]>;
@@ -14,6 +15,14 @@ export function sha1(text: string | Buffer): string {
 
 export function ensureDir(dir: string): string {
   mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/** A folder for one machine's files, which git ignores without touching your .gitignore. */
+export function ensurePrivateDir(dir: string): string {
+  ensureDir(dir);
+  const ignore = path.join(dir, '.gitignore');
+  if (!existsSync(ignore)) writeFileSync(ignore, '*\n');
   return dir;
 }
 
@@ -99,12 +108,14 @@ export function shortDiff(a: string, b: string, labelA: string, labelB: string, 
 
 /** Compares two text files ignoring line endings and trailing white space. */
 export function sameText(a: string, b: string): boolean {
-  const norm = (s: string) =>
-    s
-      .replace(/\r\n/g, '\n')
-      .split('\n')
-      .map((l) => l.replace(/\s+$/, ''))
-      .join('\n')
-      .trim();
-  return norm(a) === norm(b);
+  return normalizeText(a) === normalizeText(b);
+}
+
+export function normalizeText(s: string): string {
+  return s
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((l) => l.replace(/\s+$/, ''))
+    .join('\n')
+    .trim();
 }
