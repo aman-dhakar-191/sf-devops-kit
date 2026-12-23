@@ -99,8 +99,9 @@ vsce_version="${VSCE_VERSION:-3}"
 (cd "$ext" && npx --yes "@vscode/vsce@$vsce_version" package --skip-license \
   --out "$out/noctan-vscode-$ext_version.vsix")
 echo "Built dist/noctan/noctan-vscode-$ext_version.vsix"
-# Every file a library ships must be inside, apart from source maps, TypeScript sources and .github.
-(cd "$ext" && find node_modules -type f ! -name '*.map' ! \( -name '*.ts' ! -name '*.d.ts' \) ! -path '*/.github/*' | LC_ALL=C sort) >"$work/staged.txt"
+# Every file a library ships must be inside, apart from source maps,
+# TypeScript sources, .github and npm's own lock file.
+(cd "$ext" && find node_modules -type f ! -name '*.map' ! \( -name '*.ts' ! -name '*.d.ts' \) ! -path '*/.github/*' ! -name .package-lock.json | LC_ALL=C sort) >"$work/staged.txt"
 unzip -Z1 "$out/noctan-vscode-$ext_version.vsix" | sed -n 's|^extension/||p' | LC_ALL=C sort >"$work/packed.txt"
 LC_ALL=C comm -23 "$work/staged.txt" "$work/packed.txt" >"$work/left-out.txt"
 if [[ -s "$work/left-out.txt" ]]; then
