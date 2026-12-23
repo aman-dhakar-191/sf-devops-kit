@@ -282,7 +282,7 @@ export class SalesforceOrg implements OrgClient {
           lastModifiedById: p.lastModifiedById,
           lastModifiedByName: p.lastModifiedByName,
           createdDate: p.createdDate,
-          manageableState: p.manageableState,
+          manageableState: p.manageableState || undefined,
         });
       }
     }
