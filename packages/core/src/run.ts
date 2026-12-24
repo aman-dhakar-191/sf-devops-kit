@@ -1,5 +1,5 @@
 // The six operations behind `sf noctan`, front-end neutral. Each one writes to the activity log.
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { ActivityEntry, ActivityLog } from './activity.js';
 import { Baseline } from './baseline.js';
@@ -13,7 +13,7 @@ import { AuditEntry, DeployHistoryRow, DeployOutcome, DeployProgress, OrgClient,
 import { ProjectInfo, readProject } from './project.js';
 import { SourceIndex } from './sourceIndex.js';
 import { SyncedFiles, isBinary } from './synced.js';
-import { cleanTmp, ensureState, tmpDir, updateGitignore } from './state.js';
+import { cleanTmp, ensureState, removeTemp, tmpDir, updateGitignore } from './state.js';
 import { TestSelection, selectTests } from './tests.js';
 import { TypeMap, componentKey, countMembers, keysOf, mapFromKeys, mergeMaps, splitKey } from './util.js';
 
@@ -222,7 +222,7 @@ async function runChecks(ctx: Context, p: Prepared, flags: CheckFlags, forDeploy
   if (!flags.to || to === head) {
     const changed = dirtyPaths(ctx.root, dirs);
     if (changed.length) {
-      const include = flags.includeUncommitted || config.uncommitted === 'include' || !forDeploy;
+      const include = flags.includeUncommitted || config.uncommitted === 'include' || !forDeploy || Boolean((flags as DeployFlags).checkOnly);
       if (include) {
         to = snapshotWorkingTree(ctx.root, `noctan: uncommitted work on top of ${head.slice(0, 7)}`);
         dirty = true;
@@ -264,7 +264,7 @@ async function runChecks(ctx: Context, p: Prepared, flags: CheckFlags, forDeploy
   try {
     delta = await computeDelta({ root: ctx.root, dirs, from, to, workDir: work, apiVersion: config.apiVersion, ignoreFile: config.ignoreFile });
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    removeTemp(work);
   }
   deltaWarnings.push(...delta.warnings);
   const index = p.index;
@@ -323,7 +323,7 @@ async function runChecks(ctx: Context, p: Prepared, flags: CheckFlags, forDeploy
         tmpDir: gtmp,
       });
     } finally {
-      rmSync(gtmp, { recursive: true, force: true });
+      removeTemp(gtmp);
     }
     guard.notes.forEach((n) => warnings.push({ kind: 'note', message: n }));
     for (const c of guard.conflicts) {

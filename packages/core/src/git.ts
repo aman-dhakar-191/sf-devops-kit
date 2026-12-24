@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { removeTemp } from './state.js';
 
 export class GitError extends Error {}
 
@@ -81,7 +82,7 @@ export function snapshotWorkingTree(root: string, message: string): string {
       GIT_COMMITTER_EMAIL: 'noctan@localhost',
     });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTemp(dir);
   }
 }
 

@@ -24,7 +24,7 @@ export function tmpDir(root: string, name: string): string {
 }
 
 export function cleanTmp(root: string): void {
-  rmSync(path.join(stateDir(root), 'tmp'), { recursive: true, force: true });
+  removeTemp(path.join(stateDir(root), 'tmp'));
 }
 
 export function ensureState(root: string): void {
@@ -43,4 +43,16 @@ export function updateGitignore(root: string): boolean {
   const prefix = text && !text.endsWith('\n') ? '\n' : '';
   writeFileSync(file, `${text}${prefix}# sf noctan: one machine's view of each org\n${add.join('\n')}\n`);
   return true;
+}
+
+/**
+ * Deletes a temporary folder. On Windows a scanner or file watcher can hold a new file for a
+ * moment (ENOTEMPTY, EPERM), so this retries, and never fails the command over a leftover.
+ */
+export function removeTemp(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  } catch {
+    // Left in .sf-devops-kit/tmp or the system temp folder; it is only scratch space.
+  }
 }
