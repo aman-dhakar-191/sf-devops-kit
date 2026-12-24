@@ -84,3 +84,26 @@ test('activityLine matches the shape of sf noctan log', () => {
   assert.match(activityLine(entries[1]), /deploy {2}\s+uat {2}Succeeded {2}2 component\(s\), 0 deleted {2}abcdef1 {2}by priya@example.com/);
   assert.match(activityLine(entries[2]), /seen .*ApexClass:Foo changed by Ravi Kumar/);
 });
+
+test('a failed validation says so, counts the tests and keeps the rows short', () => {
+  const failure = (method) => ({ kind: 'test', name: 'FooTest', method, message: 'Expected 1' });
+  const result = { deploy: {}, destroy: {}, tests: { tests: [], reason: '' }, blocking: [], warnings: [], deployed: false, checkOnly: true, outcome: { success: false, failures: [failure('a'), failure('b')] } };
+  const nodes = statusNodes({ configured: true, orgSource: 'sf', entries: [], now, lastRun: { action: 'deploy', at: now.toISOString(), result } });
+  const run = nodes.find((n) => n.id === 'last-run');
+  assert.equal(run.label, 'Last validation');
+  assert.match(run.description, /validation failed: 2 tests/);
+  assert.deepEqual(run.children.map((c) => [c.label, c.description]), [['a', 'Expected 1'], ['b', 'Expected 1']]);
+});
+
+test('a running command shows what it is doing', () => {
+  const nodes = statusNodes({ configured: true, orgSource: 'sf', entries: [], now, running: 'Validate', step: 'Checking for missing pieces' });
+  assert.equal(nodes[0].description, 'Checking for missing pieces');
+});
+
+test('a passed validation shows the coverage of what it sent', () => {
+  const result = { deploy: {}, destroy: {}, tests: { tests: [], reason: '' }, blocking: [], warnings: [], deployed: false, checkOnly: true, outcome: { success: true, coverage: [{ name: 'Foo', covered: 9, total: 10 }] } };
+  const run = statusNodes({ configured: true, orgSource: 'sf', entries: [], now, lastRun: { action: 'deploy', at: now.toISOString(), result } }).find((n) => n.id === 'last-run');
+  assert.match(run.description, /validated, 90% coverage/);
+  assert.equal(run.children.at(-1).description, '90% covered (9 of 10 lines)');
+  assert.equal(run.expanded, true);
+});

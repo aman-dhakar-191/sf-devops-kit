@@ -2,6 +2,7 @@
 // Unit tests for the v1.x commands and checks. Run with: node --test tests/
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
 
 const { namesForPath, planFromNameStatus, groupPlan } = require('../scripts/lib/plan');
 const { annotation, testAnnotation } = require('../scripts/lib/annotations');
@@ -72,8 +73,8 @@ test('scan: thresholds, diff parsing and changed-line scope', () => {
       'diff --git a/c/New.cls b/c/New.cls', 'new file mode 100644', '--- /dev/null', '+++ b/c/New.cls', '@@ -0,0 +1 @@', '+z'].join('\n'),
     '/repo',
   );
-  assert.deepEqual([...diff.lines.get('/repo/c/Foo.cls')], [4, 5]);
-  assert.ok(diff.added.has('/repo/c/New.cls'));
+  assert.deepEqual([...diff.lines.get(path.resolve('/repo/c/Foo.cls'))], [4, 5]);
+  assert.ok(diff.added.has(path.resolve('/repo/c/New.cls')));
 
   const v = (file, line, severity, endLine) => ({ rule: 'R', engine: 'pmd', severity, message: 'm', locations: [{ file, startLine: line, endLine }] });
   const results = { runDir: '/repo/', violations: [v('c/Foo.cls', 4, 2), v('c/Foo.cls', 20, 1), v('c/Foo.cls', 1, 3, 30), v('c/New.cls', 9, 1)] };

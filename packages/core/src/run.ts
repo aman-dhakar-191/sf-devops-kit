@@ -563,6 +563,9 @@ export async function deploy(ctx: Context, flags: DeployFlags = {}): Promise<Dep
       p.baseline.save();
       throw e;
     }
+    // The org lists every class the tests touched; only the ones being deployed matter here.
+    const sent = new Set([...(r.deploy.ApexClass || []), ...(r.deploy.ApexTrigger || [])].map((n) => n.toLowerCase()));
+    outcome = { ...outcome, coverage: (outcome.coverage || []).filter((c) => sent.has(c.name.toLowerCase())) };
     out.outcome = outcome;
     out.deployed = outcome.success && !checkOnly;
     const status = outcome.success ? 'Succeeded' : outcome.status || 'Failed';
@@ -590,6 +593,7 @@ export async function deploy(ctx: Context, flags: DeployFlags = {}): Promise<Dep
       status,
       jobId: outcome.jobId,
       testsRun: outcome.testsRun,
+      coverage: outcome.coverage?.length ? outcome.coverage : undefined,
       componentsDeployed: outcome.componentsDeployed,
       tag: tagName,
       finishedAt: now(ctx).toISOString(),

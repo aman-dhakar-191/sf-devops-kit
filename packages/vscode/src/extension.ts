@@ -145,7 +145,10 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
         root,
         connect: deps.connect || connectOrg,
         pickedOrg: () => context.workspaceState.get<string>(PICKED_ORG) || settings().get<string>('targetOrg') || undefined,
-        progress: (m) => output.appendLine(`  ${m}`),
+        progress: (m) => {
+          output.appendLine(`  ${m}`);
+          report?.(m);
+        },
       })
     : undefined;
   const lister = deps.listOrgs || listOrgs;
@@ -154,6 +157,8 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
   let running: string | undefined;
   let outside: string[] = [];
   let live: DeployProgress | undefined;
+  let current: string | undefined;
+  let report: ((message: string) => void) | undefined;
   const diagnostics = vscode.languages.createDiagnosticCollection('noctan');
   subs.push(diagnostics);
 
@@ -186,7 +191,7 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
     const { entries, chain } = runner.entries();
     const t = runner.target();
     const backup = { last: runner.lastBackup(), chosen: runner.backupSelection().metadata.length, schedule: describeSchedule(schedule()), openKept };
-    return statusNodes({ configured: true, version: VERSION, configError: runner.config().error, org: t.org, orgSource: t.source, entries, chain, lastRun, running, live, outside, openFor, openFailure, backup });
+    return statusNodes({ configured: true, version: VERSION, configError: runner.config().error, org: t.org, orgSource: t.source, entries, chain, lastRun, running, step: current, live, outside, openFor, openFailure, backup });
   };
   const buildActivity = (): Node[] => (runner ? activityNodes(runner.entries().entries) : []);
 
@@ -235,8 +240,14 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
     output.appendLine(`\n${new Date().toISOString()}  ${title}`);
     try {
       return await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `noctan: ${title}` }, (progress) =>
-        work((message) => progress.report({ message })),
-      );
+      {
+        report = (message) => {
+          current = message;
+          progress.report({ message });
+          statusTree.refresh();
+        };
+        return work(report);
+      });
     } catch (e) {
       const msg = (e as Error).message || String(e);
       output.appendLine(`Error: ${msg}`);
@@ -247,6 +258,8 @@ export async function activate(context: vscodeTypes.ExtensionContext, vscode: VS
       busy = false;
       running = undefined;
       live = undefined;
+      current = undefined;
+      report = undefined;
       refresh();
     }
   }

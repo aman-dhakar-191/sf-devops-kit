@@ -1,4 +1,5 @@
 // Plain-text report for a terminal, in the shape the v3 doc shows.
+import { coveragePercent } from './org.js';
 import { CheckResult, DeployResult, Finding } from './run.js';
 import { countMembers } from './util.js';
 
@@ -35,6 +36,8 @@ export function formatCheck(r: CheckResult | DeployResult): string {
     else if (d.outcome.success) tail = `${d.checkOnly ? 'Validation passed' : 'Deployed'} (job ${d.outcome.jobId}).${d.tag ? ` Tagged ${d.tag}.` : ''}`;
     else tail = `${d.checkOnly ? 'Validation' : 'Deploy'} failed (job ${d.outcome.jobId || 'unknown'}, ${d.outcome.status}):\n${indent([...d.outcome.errors, ...(d.outcome.testFailures || [])].slice(0, 20).join('\n'))}`;
   } else tail = nBlock ? 'Nothing deployed.' : 'Ready to deploy.';
+  const coverage = d.outcome?.coverage || [];
+  if (coverage.length) out.push(`Coverage: ${coveragePercent(coverage)}%`, ...coverage.map((c) => `    ${c.name} ${coveragePercent([c])}% (${c.covered} of ${c.total} lines)`), '');
   out.push(`${nBlock} blocking, ${nWarn} warning${nWarn === 1 ? '' : 's'}. ${tail}`);
   return out.join('\n').replace(/\n{3,}/g, '\n\n');
 }
