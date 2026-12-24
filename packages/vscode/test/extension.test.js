@@ -211,7 +211,7 @@ test('a running deploy shows live status, and a failed one puts its errors on th
   assert.equal(during.description, 'InProgress');
   assert.equal(during.children.find((n) => n.id === 'live:components').description, '1 of 2 deployed, 1 error');
   assert.equal(during.children.find((n) => n.id === 'live:tests').description, '0 passed, 1 failed, of 1');
-  assert.ok(during.children.some((n) => n.label === 'Test failed: FooTest.t'));
+  assert.ok(during.children.some((n) => n.label === 't'));
   assert.ok(s.reports.includes('Components: 1 of 2 deployed, 1 error. Tests: 0 passed, 1 failed, of 1'), s.reports.join(' | '));
   assert.equal(s.api.status().find((n) => n.id.startsWith('running')), undefined);
 

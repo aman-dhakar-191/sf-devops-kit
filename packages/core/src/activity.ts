@@ -25,6 +25,8 @@ export type ActivityEntry = {
   /** Why those tests were picked. */
   testReason?: string;
   testsRun?: number;
+  /** Apex coverage of the classes and triggers that were sent. */
+  coverage?: { name: string; covered: number; total: number }[];
   componentsDeployed?: number;
   tag?: string;
   finishedAt?: string;

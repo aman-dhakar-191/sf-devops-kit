@@ -1,5 +1,5 @@
 // What the sidebar shows, as plain data. The extension turns these nodes into tree items.
-import { componentsText, failureText, testsText } from '@sf-devops-kit/core';
+import { componentsText, coveragePercent, failureText, testsText } from '@sf-devops-kit/core';
 import type { ActivityEntry, BackupResult, CheckResult, DeployFailure, DeployProgress, DeployResult, Finding } from '@sf-devops-kit/core';
 
 export type Node = {
@@ -30,6 +30,8 @@ export type StatusInput = {
   chain?: { ok: boolean; brokenAt?: number; reason?: string };
   lastRun?: LastRun;
   running?: string;
+  /** What the running command is doing now. */
+  step?: string;
   /** Where the running deploy stands. */
   live?: DeployProgress;
   /** Opens the place a deploy error points to, when it points anywhere. */
@@ -92,8 +94,9 @@ function findingNode(f: Finding, i: number, blocking: boolean, openFor?: StatusI
   };
 }
 
-function failureNode(f: DeployFailure, id: string, open?: StatusInput['openFailure']): Node {
-  const label = f.kind === 'test' ? `Test failed: ${f.name}.${f.method}` : f.kind === 'coverage' ? `Coverage: ${f.name || 'the org'}` : f.name ? `${f.name}${f.line ? ` line ${f.line}` : ''}` : 'Deploy error';
+function failureNode(f: DeployFailure, id: string, open?: StatusInput['openFailure'], oneClass = false): Node {
+  // The sidebar is narrow: the method and its message matter, and the icon already says it failed.
+  const label = f.kind === 'test' ? (oneClass ? `${f.method}` : `${f.name}.${f.method}`) : f.kind === 'coverage' ? `Coverage: ${f.name || 'the org'}` : f.name ? `${f.name}${f.line ? ` line ${f.line}` : ''}` : 'Deploy error';
   return {
     id,
     label,
@@ -103,6 +106,12 @@ function failureNode(f: DeployFailure, id: string, open?: StatusInput['openFailu
     color: f.warning ? 'list.warningForeground' : 'errorForeground',
     command: open?.(f),
   };
+}
+
+/** The class is left out of the rows when every failed test is in the same one. */
+function failureNodes(failures: DeployFailure[], prefix: string, open?: StatusInput['openFailure']): Node[] {
+  const oneClass = new Set(failures.filter((f) => f.kind === 'test').map((f) => f.name)).size === 1;
+  return failures.map((f, i) => failureNode(f, `${prefix}:${i}`, open, oneClass));
 }
 
 /** Component and test progress of a running deploy, then what has gone wrong so far. */
@@ -121,7 +130,7 @@ function liveNodes(p: DeployProgress, open?: StatusInput['openFailure']): Node[]
       out.push({ id: 'live:tests', label: 'Tests', description: testsText(p), icon: p.testErrors ? 'error' : 'beaker', color: p.testErrors ? 'errorForeground' : undefined });
     if (p.detail) out.push({ id: 'live:detail', label: p.detail, icon: 'arrow-right' });
   }
-  return [...out, ...p.failures.map((f, i) => failureNode(f, `live:failure:${i}`, open))];
+  return [...out, ...failureNodes(p.failures, 'live:failure', open)];
 }
 
 function backupNode(b: NonNullable<StatusInput['backup']>, now: Date): Node {
@@ -168,7 +177,7 @@ export function statusNodes(s: StatusInput): Node[] {
     nodes.push(
       s.live
         ? { id: `running:${s.live.jobId || 'deploy'}`, label: s.running, description: s.live.status, icon: 'sync~spin', children: liveNodes(s.live, s.openFailure), expanded: true }
-        : { id: 'running', label: s.running, icon: 'sync~spin' },
+        : { id: 'running', label: s.running, description: s.step, tooltip: s.step, icon: 'sync~spin' },
     );
   if (s.configError) nodes.push({ id: 'config-error', label: '.sf-devops-kit.yml has a problem', description: s.configError, tooltip: s.configError, icon: 'error', color: 'errorForeground' });
 
@@ -215,19 +224,35 @@ export function statusNodes(s: StatusInput): Node[] {
     } else state = nBlock ? `blocked: ${plural(nBlock, 'problem')}` : 'clean';
     const failed = d.outcome && !d.outcome.success ? d.outcome.failures || [] : [];
     const children = [
-      ...failed.map((f, i) => failureNode(f, `failure:${i}`, s.openFailure)),
+      ...failureNodes(failed, 'failure', s.openFailure),
       ...r.blocking.map((f, i) => findingNode(f, i, true, s.openFor)),
       ...r.warnings.map((f, i) => findingNode(f, i + r.blocking.length, false, s.openFor)),
     ];
+    const failedTests = failed.filter((f) => f.kind === 'test').length;
+    if (failedTests) state += `: ${plural(failedTests, 'test')}`;
+    const coverage = d.outcome?.coverage || [];
+    if (coverage.length) state += `, ${coveragePercent(coverage)}% coverage`;
+    children.push(
+      ...coverage.map((c) => ({
+        id: `coverage:${c.name}`,
+        label: c.name,
+        description: `${coveragePercent([c])}% covered (${c.covered} of ${c.total} lines)`,
+        tooltip: `Apex coverage of ${c.name} from the tests this run ran.`,
+        icon: coveragePercent([c]) < 75 ? 'warning' : 'beaker',
+        color: coveragePercent([c]) < 75 ? 'list.warningForeground' : undefined,
+        command: s.openFor?.(`ApexClass:${c.name}`) || s.openFor?.(`ApexTrigger:${c.name}`),
+        contextValue: 'noctan.coverage',
+      })),
+    );
     nodes.push({
       id: 'last-run',
-      label: s.lastRun.action === 'deploy' ? 'Last deploy run' : 'Last check',
+      label: s.lastRun.action === 'check' ? 'Last check' : d.checkOnly ? 'Last validation' : 'Last deploy run',
       description: `${state}, ${plural(warnings.length, 'warning')}, ${ago(s.lastRun.at, now)}`,
       tooltip: `${Object.values(r.deploy).flat().length} to deploy, ${Object.values(r.destroy).flat().length} to delete${r.tests.testLevel ? `\nTests: ${r.tests.testLevel}` : ''}`,
       icon: nBlock || (d.outcome && !d.outcome.success) ? 'error' : 'pass',
       color: nBlock || (d.outcome && !d.outcome.success) ? 'errorForeground' : 'testing.iconPassed',
       children,
-      expanded: nBlock > 0 || failed.length > 0,
+      expanded: nBlock > 0 || failed.length > 0 || coverage.length > 0,
     });
   } else {
     const last = [...mine].reverse().find((e) => e.action === 'check' || e.action === 'deploy');
@@ -235,7 +260,7 @@ export function statusNodes(s: StatusInput): Node[] {
       const blocking = last.blocking || [];
       nodes.push({
         id: 'last-run',
-        label: last.action === 'deploy' ? 'Last deploy run' : 'Last check',
+        label: last.action !== 'deploy' ? 'Last check' : last.checkOnly ? 'Last validation' : 'Last deploy run',
         description: `${(last.status || '').toLowerCase()}, ${ago(last.at, now)}`,
         tooltip: `From the activity log: ${when(last.at)} by ${last.user || 'unknown'}`,
         icon: last.status === 'Blocked' || last.status === 'Failed' || last.status === 'Error' ? 'error' : 'pass',
@@ -394,6 +419,7 @@ export function runDetails(e: ActivityEntry, report?: BackupResult): string {
   row('Why those tests', e.testReason);
   row('Tests run', e.testsRun);
   row('Components the org deployed', e.componentsDeployed);
+  list('Coverage', e.coverage?.map((c) => `${c.name}: ${coveragePercent([c])}% (${c.covered} of ${c.total} lines)`));
   list('Test classes', e.tests);
   list(done ? 'Deployed' : 'Components', e.components);
   list(done ? 'Deleted' : 'To delete', e.deleted);

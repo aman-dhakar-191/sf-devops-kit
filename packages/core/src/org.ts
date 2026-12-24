@@ -92,7 +92,25 @@ export class DeployError extends Error {
   }
 }
 
+/** Apex lines the tests of a deploy ran, for one class or trigger. */
+export type Coverage = { name: string; covered: number; total: number };
+
+/** Percent over one or more classes, rounded down so 74.9% never reads as the 75% the org wants. */
+export function coveragePercent(list: Coverage[]): number {
+  const total = list.reduce((n, c) => n + c.total, 0);
+  return total ? Math.floor((100 * list.reduce((n, c) => n + c.covered, 0)) / total) : 100;
+}
+
+function coverageIn(details: RawDetails | undefined): Coverage[] {
+  return many<Record<string, unknown>>(details?.runTestResult?.codeCoverage).flatMap((c) => {
+    const name = text(c.name);
+    const total = num(c.numLocations);
+    return name ? [{ name, total, covered: total - num(c.numLocationsNotCovered) }] : [];
+  });
+}
+
 export type DeployOutcome = {
+  coverage?: Coverage[];
   jobId?: string;
   status: string;
   success: boolean;
@@ -142,7 +160,7 @@ const num = (v: unknown): number => Number(v) || 0;
 
 type RawDetails = {
   componentFailures?: unknown;
-  runTestResult?: { failures?: unknown; codeCoverageWarnings?: unknown };
+  runTestResult?: { failures?: unknown; codeCoverage?: unknown; codeCoverageWarnings?: unknown };
 };
 
 type RawStatus = {
@@ -428,6 +446,7 @@ export class SalesforceOrg implements OrgClient {
       errors: failures.filter((f) => f.kind !== 'test').map(failureText),
       componentsDeployed: Number(r.numberComponentsDeployed || 0),
       testsRun: Number(r.numberTestsCompleted || 0),
+      coverage: coverageIn((r as unknown as RawStatus).details),
       testFailures: failures.filter((f) => f.kind === 'test').map(testFailureText),
       failures,
     };

@@ -89,3 +89,9 @@ test('connect reads what kind of org it is', async () => {
   assert.equal(org.organizationType, 'Developer Edition');
   assert.equal(org.trialExpirationDate, undefined);
 });
+
+test('coverage is added up over the classes, rounding down', async () => {
+  const { coveragePercent } = await import('../lib/org.js');
+  assert.equal(coveragePercent([{ name: 'A', covered: 749, total: 1000 }]), 74);
+  assert.equal(coveragePercent([{ name: 'A', covered: 1, total: 1 }, { name: 'B', covered: 0, total: 3 }]), 25);
+});
