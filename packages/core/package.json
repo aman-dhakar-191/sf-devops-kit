@@ -1,6 +1,6 @@
 {
   "name": "@sf-devops-kit/core",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Stops Salesforce deploys from overwriting a teammate's changes: delta, overwrite guard, missing pieces and activity log for local deploys.",
   "license": "MIT",
   "type": "module",

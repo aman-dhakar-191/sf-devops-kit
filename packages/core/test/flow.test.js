@@ -300,3 +300,13 @@ test('progress is passed on, and a lost deploy is logged with its job id', async
   assert.equal(entry.status, 'Error');
   assert.equal(entry.jobId, '0Af000000000XYZ');
 });
+
+test('a validation takes uncommitted work without being asked, since it saves nothing', async () => {
+  const { root, ctx } = setup();
+  await deploy(ctx);
+  writeClass(root, 'Foo', 'public class Foo {\n  public Integer a() { return 9; }\n}');
+  const r = await deploy(ctx, { checkOnly: true });
+  assert.equal(r.blocking.length, 0, formatCheck(r));
+  assert.equal(r.dirty, true);
+  assert.equal(r.outcome.success, true);
+});

@@ -1,7 +1,8 @@
 // Everything the core asks of a Salesforce org, behind one interface so tests can use a fake.
-import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { removeTemp } from './state.js';
 import type { Connection } from '@salesforce/core';
 import { Duration } from '@salesforce/kit';
 import { ComponentSet, RegistryAccess } from '@salesforce/source-deploy-retrieve';
@@ -373,7 +374,7 @@ export class SalesforceOrg implements OrgClient {
         return { ...f, filePath: path.resolve(outputDir, ...parts) };
       });
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      removeTemp(work);
     }
   }
 
